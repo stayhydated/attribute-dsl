@@ -42,6 +42,9 @@ Use `substitute_infer_in_type` for a standalone `syn::Type` and
 `split_terminal_single_type_arg(path, "validator")?` when absent, inferred, and
 explicit final type arguments select different expansion behavior.
 
+Quote the substituted tree directly. Preserve any parentheses the helper
+adds around bounds, as in `&(dyn Send + Sync)`.
+
 Root substitution leaves call arguments and method turbofish as parsed. If `_`
 inside a call argument also denotes the subject type, apply
 `substitute_infer_in_expr` to that argument before quoting it. Handle method

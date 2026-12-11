@@ -94,6 +94,12 @@ let expr = substitute_infer_in_expr(&expr, &replacement);
 assert_eq!(expr, parse_quote!(RootType::<i32>.first(Vec::<i32>::new())));
 ```
 
+When the replacement has multiple bounds, the helpers insert parentheses
+where Rust would otherwise treat `+` as ambiguous or attach it to an outer
+expression. For example, substituting `dyn Send + Sync` into `&'static _`
+produces `&'static (dyn Send + Sync)`. The same rule applies to raw pointers,
+cast targets, and the return types of function pointers and `Fn` traits.
+
 Keep the replacement as a `syn::Type` and quote the returned tree directly.
 Converting through source strings discards syntax and span information needed
 for precise diagnostics.
