@@ -49,15 +49,11 @@ type arguments according to the consumer's grammar.
 
 ## Quote calls and completion
 
-Preserve every parsed call component:
+Quote the calls directly. Each `ChainCall` includes the leading dot, method,
+optional turbofish, and arguments.
 
 ```rust
-let calls = chain.calls().iter().map(|call| {
-    let method = call.method();
-    let turbofish = call.turbofish();
-    let args = call.args();
-    quote::quote! { .#method #turbofish (#(#args),*) }
-});
+let calls = chain.calls();
 
 let completion = chain
     .completion_marker()

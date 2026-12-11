@@ -6,18 +6,28 @@ use syn::{Data, DeriveInput, Field, Fields, parse_quote};
 fn main() -> syn::Result<()> {
     let input: DeriveInput = parse_quote! {
         struct Input {
-            #[attribute_dsl(RootType::<_>.first(1).)]
+            #[attribute_dsl(RootType::<_>.first(1).map::<A, B>(x, y).)]
             value: i32,
         }
     };
 
-    let expanded = expand_derive(&input)?;
-    assert_eq!(
-        compact(&expanded),
-        "implInput{fn__attribute_dsl_probe(){let_=RootType::<i32>::builder_for(stringify!(value)).first(1).raCompletionMarker;}}"
-    );
+    let expanded: syn::ItemImpl = syn::parse2(expand_derive(&input)?)?;
+    let expected: syn::ItemImpl = parse_quote! {
+        impl Input {
+            fn __attribute_dsl_probe() {
+                let _ = RootType::<i32>::builder_for(stringify!(value))
+                    .first(1).map::<A, B>(x, y).raCompletionMarker;
+            }
+        }
+    };
+    assert_eq!(expanded, expected);
 
     Ok(())
+}
+
+#[test]
+fn expands_field_with_completion_probe() -> syn::Result<()> {
+    main()
 }
 
 fn expand_derive(input: &DeriveInput) -> syn::Result<TokenStream> {
@@ -67,12 +77,7 @@ fn expand_field_attrs(field: &Field) -> syn::Result<Vec<TokenStream>> {
         let chain = attr.parse_args::<AttributeChain>()?;
         let root = substitute_infer_in_path(chain.root_path(), &field.ty);
 
-        let calls = chain.calls().iter().map(|call| {
-            let method = call.method();
-            let turbofish = call.turbofish();
-            let args = call.args();
-            quote! { .#method #turbofish (#(#args),*) }
-        });
+        let calls = chain.calls();
 
         let completion = chain
             .completion_marker()
@@ -85,12 +90,4 @@ fn expand_field_attrs(field: &Field) -> syn::Result<Vec<TokenStream>> {
     }
 
     Ok(expansions)
-}
-
-fn compact(tokens: &TokenStream) -> String {
-    tokens
-        .to_string()
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect()
 }
