@@ -356,17 +356,33 @@ fn parse_trailing_dot_probe_expr(
         return Ok(None);
     }
 
-    let mut saw_token = false;
+    // Angle brackets are not token groups. Let syn consume qualified roots
+    // and turbofishes whole so only list separators stop recovery.
+    if probe_expr.is_empty() && input.peek(Token![<]) {
+        let Ok(path) = input.parse::<syn::ExprPath>() else {
+            return Ok(None);
+        };
+        path.to_tokens(&mut probe_expr);
+    }
+
     let mut ends_with_dot = false;
 
     while !input.is_empty() && !input.peek(Token![,]) {
+        if input.peek(Token![::]) && input.peek3(Token![<]) {
+            let Ok(args) = AngleBracketedGenericArguments::parse_turbofish(input) else {
+                return Ok(None);
+            };
+            args.to_tokens(&mut probe_expr);
+            ends_with_dot = false;
+            continue;
+        }
+
         let token: TokenTree = input.parse()?;
         ends_with_dot = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '.');
-        probe_expr.extend(token.to_token_stream());
-        saw_token = true;
+        probe_expr.extend([token]);
     }
 
-    if !saw_token || !ends_with_dot {
+    if !ends_with_dot {
         return Ok(None);
     }
 
@@ -529,6 +545,7 @@ mod tests {
             "<T as Trait>::Builder",
             "<T as Trait>::Builder.min(0)",
             "<T as Trait>::Builder.",
+            "<T as Trait<A, B>>::Builder.",
         ] {
             let error = parse_str::<AttributeChain>(input).expect_err("qualified root");
             assert!(
@@ -626,6 +643,26 @@ mod tests {
             compact(list.entries()[0].chain()),
             "RangeValidation::<_>.raCompletionMarker"
         );
+    }
+
+    #[test]
+    fn recovers_probes_with_generic_commas_before_list_separators() {
+        let list: ChainList =
+            parse_str("Root::<A, B>., next = Other.map::<Result<A, B>, fn() -> C>(value)., Last")
+                .expect("generic commas belong to their chain");
+
+        let entries = list.entries();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            compact(entries[0].chain()),
+            "Root::<A,B>.raCompletionMarker"
+        );
+        assert_eq!(entries[1].label().unwrap(), "next");
+        assert_eq!(
+            compact(entries[1].chain()),
+            "Other.map::<Result<A,B>,fn()->C>(value).raCompletionMarker"
+        );
+        assert_eq!(compact(entries[2].chain()), "Last");
     }
 
     #[test]
