@@ -70,13 +70,19 @@ impl ChainParseOptions {
         self
     }
 
-    fn completion_marker_ident(&self) -> Result<Ident> {
-        syn::parse_str(&self.completion_marker).map_err(|_| {
-            Error::new(
-                Span::call_site(),
-                "completion marker must be a valid Rust identifier",
-            )
-        })
+    fn completion_marker_ident(&self, dot: Span) -> Result<Ident> {
+        // Parsing alone also accepts surrounding whitespace and comments,
+        // but explicit probes compare the identifier to the entire setting.
+        if let Ok(mut marker) = syn::parse_str::<Ident>(&self.completion_marker)
+            && marker == self.completion_marker.as_str()
+        {
+            marker.set_span(dot);
+            return Ok(marker);
+        }
+        Err(Error::new(
+            dot,
+            "completion marker must be a valid Rust identifier",
+        ))
     }
 }
 
@@ -144,6 +150,7 @@ impl AttributeChain {
         matches!(self.completion, ChainCompletion::DotProbe { .. })
     }
 
+    /// Return the explicit marker or a recovered marker carrying the trailing dot's span.
     pub fn completion_marker(&self) -> Option<&Ident> {
         match &self.completion {
             ChainCompletion::None => None,
@@ -365,7 +372,7 @@ fn parse_trailing_dot_probe_expr(
         path.to_tokens(&mut probe_expr);
     }
 
-    let mut ends_with_dot = false;
+    let mut trailing_dot = None;
 
     while !input.is_empty() && !input.peek(Token![,]) {
         if input.peek(Token![::]) && input.peek3(Token![<]) {
@@ -373,20 +380,25 @@ fn parse_trailing_dot_probe_expr(
                 return Ok(None);
             };
             args.to_tokens(&mut probe_expr);
-            ends_with_dot = false;
+            trailing_dot = None;
             continue;
         }
 
         let token: TokenTree = input.parse()?;
-        ends_with_dot = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '.');
+        trailing_dot = match &token {
+            TokenTree::Punct(punct) if punct.as_char() == '.' => Some(punct.span()),
+            _ => None,
+        };
         probe_expr.extend([token]);
     }
 
-    if !ends_with_dot {
+    let Some(dot) = trailing_dot else {
         return Ok(None);
-    }
+    };
 
-    probe_expr.extend(options.completion_marker_ident()?.to_token_stream());
+    options
+        .completion_marker_ident(dot)?
+        .to_tokens(&mut probe_expr);
     Ok(syn::parse2::<Expr>(probe_expr).ok())
 }
 
@@ -623,6 +635,38 @@ mod tests {
     }
 
     #[test]
+    fn completion_spans_distinguish_inserted_and_explicit_markers() {
+        let list: ChainList = parse_str("Root.map::<A, B>()., Next.raCompletionMarker")
+            .expect("both probes should parse");
+        let recovered = list.entries()[0].chain().completion_marker().unwrap();
+        let explicit = list.entries()[1].chain().completion_marker().unwrap();
+
+        assert_eq!(recovered.span().source_text().as_deref(), Some("."));
+        assert_eq!(recovered.span().start().column, "Root.map::<A, B>()".len());
+        assert_eq!(
+            explicit.span().source_text().as_deref(),
+            Some(DEFAULT_COMPLETION_MARKER)
+        );
+    }
+
+    #[test]
+    fn invalid_marker_errors_point_to_the_recovery_dot() {
+        for marker in ["not a marker", " complete ", "complete /* comment */"] {
+            let options = ChainParseOptions::new().completion_marker(marker);
+            let error = AttributeChain::parse_tokens_with_options(
+                "Root.first().".parse().unwrap(),
+                &options,
+            )
+            .expect_err("expected invalid marker");
+            assert!(
+                error.to_string().contains("valid Rust identifier"),
+                "{marker}: {error}"
+            );
+            assert_eq!(error.span().source_text().as_deref(), Some("."));
+        }
+    }
+
+    #[test]
     fn parses_root_trailing_dot_completion_probe() {
         let chain: AttributeChain =
             parse_str("RangeValidation::<_>.").expect("root trailing dot should recover");
@@ -727,20 +771,6 @@ mod tests {
             Some("completeHere".to_owned())
         );
         assert_eq!(compact(&chain), "RangeValidation::<_>.min(0).completeHere");
-    }
-
-    #[test]
-    fn rejects_invalid_custom_completion_marker() {
-        let options = ChainParseOptions::new().completion_marker("not a marker");
-        let err =
-            AttributeChain::parse_tokens_with_options(quote!(RangeValidation::<_>.), &options)
-                .expect_err("invalid completion marker should error");
-
-        assert!(
-            err.to_string()
-                .contains("completion marker must be a valid Rust identifier"),
-            "{err}"
-        );
     }
 
     #[test]

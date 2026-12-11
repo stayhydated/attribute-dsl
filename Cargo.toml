@@ -43,6 +43,7 @@ syn = { features = [
 ], version = "3.0.10" }
 
 [dev-dependencies]
+proc-macro2 = { features = [ "span-locations" ], version = "1.0.107" }
 proptest = { default-features = false, features = [ "std" ], version = "1.12.0" }
 
 [lints]

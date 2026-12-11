@@ -30,8 +30,8 @@ let completion = chain
 Append `completion` after the application-owned constructor and parsed calls.
 At that position, the missing marker method gives rust-analyzer a typed
 receiver and allows it to offer the receiver's methods at the original dot.
-The explicit terminal syntax `Root::<_>.raCompletionMarker` represents the same
-completion state.
+A recovered marker carries the trailing dot's source span. An explicit marker
+such as `Root::<_>.raCompletionMarker` keeps its own span.
 
 ## Configure the marker
 
@@ -61,8 +61,9 @@ assert_eq!(
 # Ok::<(), syn::Error>(())
 ```
 
-An invalid identifier produces a `syn::Error` when trailing-dot recovery needs
-to emit it. Custom `ChainParseOptions` apply to direct `AttributeChain` parsing;
+Use the exact identifier spelling without surrounding spaces or comments.
+An invalid marker produces a `syn::Error` at the trailing dot during recovery.
+Custom `ChainParseOptions` apply to direct `AttributeChain` parsing;
 the `Parse` implementations for entries, lists, and groups use the defaults.
 
 ## Reject probe syntax

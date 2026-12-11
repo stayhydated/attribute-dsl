@@ -70,7 +70,9 @@ the real receiver type before the marker access.
 
 ## Configure direct chain parsing
 
-Use custom options when parsing `AttributeChain` directly:
+Use the exact marker identifier without spaces or comments. Quote the returned
+identifier directly to preserve the span of the trailing dot or explicit marker.
+Configure the marker when parsing `AttributeChain` directly:
 
 ```rust
 let options = attribute_dsl::ChainParseOptions::new()
