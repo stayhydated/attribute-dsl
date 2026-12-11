@@ -82,5 +82,8 @@ the consumer macro.
 | `Root.field` | Use a method call, or reserve the configured terminal marker for completion probes. |
 | `left + right` | Parse the expression with `syn` directly instead of `AttributeChain`. |
 
+Propagate parse errors with `?` so malformed arguments such as the missing
+expression in `Root.map(1, , 2)` point to the offending comma.
+
 Perform domain checks after parsing and attach each `syn::Error` to the
 narrowest relevant path, method, or argument node.

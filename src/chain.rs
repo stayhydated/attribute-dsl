@@ -329,11 +329,14 @@ fn parse_chain_with_options(
                 (expr, fork)
             }
         },
-        Err(_) => {
+        Err(_) if input.is_empty() || input.peek(Token![,]) => {
+            return Err(invalid_chain_syntax_error(input));
+        },
+        Err(error) => {
             let fallback = input.fork();
             match parse_trailing_dot_probe_expr(&fallback, TokenStream::new(), options)? {
                 Some(expr) => (expr, fallback),
-                None => return Err(invalid_chain_syntax_error(input)),
+                None => return Err(error),
             }
         },
     };
@@ -581,6 +584,21 @@ mod tests {
         assert!(parse_str::<AttributeChain>("make_faker() + other").is_err());
         assert!(parse_str::<AttributeChain>("left + right.").is_err());
         assert!(parse_str::<AttributeChain>("RangeValidation::<_>..").is_err());
+    }
+
+    #[test]
+    fn malformed_arguments_keep_the_inner_parse_error() {
+        let call = "Root.map(1, , 2)";
+        let expected = parse_str::<Expr>(call).expect_err("missing argument");
+        for suffix in ["", "."] {
+            let source = format!("First, next = {call}{suffix}, Last");
+            let error = parse_str::<ChainList>(&source).expect_err("invalid second entry");
+            assert_eq!(
+                error.span().start().column,
+                "First, next = Root.map(1, ".len()
+            );
+            assert_eq!(error.to_string(), expected.to_string());
+        }
     }
 
     #[test]
