@@ -91,8 +91,8 @@ completion marker.
 
 ## Preserve later list entries
 
-Default completion recovery stops before a comma in `ChainList`, so later
-entries remain available while one entry is incomplete:
+Completion recovery stops at the next list separator. Commas inside generic
+arguments stay with the current entry, so later entries remain available:
 
 ```rust
 # extern crate attribute_dsl;
@@ -100,7 +100,7 @@ entries remain available while one entry is incomplete:
 use attribute_dsl::ChainList;
 
 let list: ChainList = syn::parse_str(
-    "first = Root::<_>., second = Other::<String>",
+    "first = Root::<A, B>., second = Other::<String>",
 )?;
 
 assert!(list.entries()[0].chain().has_completion_probe());
