@@ -59,6 +59,11 @@ This example substitutes `_` in the root and preserves call arguments as
 written. If the consumer also interprets `_` in call arguments as the field
 type, apply `substitute_infer_in_expr` to those arguments before quoting them.
 
+When wrapping the expansion in an inherent `impl`, use
+`input.generics.split_for_impl()` to keep lifetimes, type parameters, const
+parameters, and the `where` clause in scope for the substituted field type.
+The derive-style example below shows how to quote the three returned parts.
+
 ## Preserve completion typing
 
 A complete chain has no marker, so its normal expansion ends after the final
