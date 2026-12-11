@@ -1,6 +1,6 @@
 # attribute-dsl integration patterns
 
-These patterns use `attribute-dsl` 0.2 with `syn` 3. Parsing examples assume a
+These patterns use `attribute-dsl` 0.3 with `syn` 3. Parsing examples assume a
 `syn::Attribute` named `attr` inside a function returning `syn::Result`. The
 substitution and expansion examples also use a parsed `chain` and a
 `syn::Field` named `field`.
