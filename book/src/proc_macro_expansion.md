@@ -11,7 +11,8 @@ For each attribute:
 1. Parse the arguments with `attr.parse_args::<AttributeChain>()?`.
 2. Substitute the field type into `chain.root_path()`.
 3. Quote the application-owned constructor using the substituted root.
-4. Append each call's method, optional turbofish, and arguments in order.
+4. Quote `chain.calls()` in order. Each `ChainCall` emits its leading dot,
+   method, optional turbofish, and arguments.
 5. Append `chain.completion_marker()` when it exists.
 
 ```rust
@@ -32,12 +33,7 @@ fn expand_attribute(
     let chain = attr.parse_args::<AttributeChain>()?;
     let root = substitute_infer_in_path(chain.root_path(), field_ty);
 
-    let calls = chain.calls().iter().map(|call| {
-        let method = call.method();
-        let turbofish = call.turbofish();
-        let args = call.args();
-        quote! { .#method #turbofish (#(#args),*) }
-    });
+    let calls = chain.calls();
     let completion = chain
         .completion_marker()
         .map(|marker| quote! { .#marker })
@@ -62,6 +58,11 @@ chain grammar while producing different domain-specific code.
 This example substitutes `_` in the root and preserves call arguments as
 written. If the consumer also interprets `_` in call arguments as the field
 type, apply `substitute_infer_in_expr` to those arguments before quoting them.
+
+When wrapping the expansion in an inherent `impl`, use
+`input.generics.split_for_impl()` to keep lifetimes, type parameters, const
+parameters, and the `where` clause in scope for the substituted field type.
+The derive-style example below shows how to quote the three returned parts.
 
 ## Preserve completion typing
 

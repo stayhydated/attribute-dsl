@@ -32,7 +32,7 @@ impl Argument {
 #[derive(Clone, Debug)]
 struct Call {
     id: u8,
-    generic: bool,
+    turbofish: Option<&'static str>,
     args: Vec<Argument>,
 }
 
@@ -58,7 +58,7 @@ impl Chain {
     fn source(&self, marker: &str) -> String {
         let mut source = self.root_source();
         for call in &self.calls {
-            let generic = if call.generic { "::<String>" } else { "" };
+            let generic = call.turbofish.unwrap_or_default();
             let args = call.args.iter().map(Argument::source).collect::<Vec<_>>();
             source.push_str(&format!(".method{}{generic}({})", call.id, args.join(",")));
         }
@@ -79,11 +79,10 @@ impl Chain {
                 actual.method().to_string(),
                 format!("method{}", expected.id)
             );
-            prop_assert_eq!(actual.turbofish().is_some(), expected.generic);
-            if let Some(generic) = actual.turbofish() {
-                prop_assert_eq!(generic.args.len(), 1);
-                prop_assert_eq!(generic.args.first().unwrap(), &syn::parse_quote!(String));
-            }
+            let expected_turbofish = expected
+                .turbofish
+                .map(|args| syn::parse_str::<syn::AngleBracketedGenericArguments>(args).unwrap());
+            prop_assert_eq!(actual.turbofish(), expected_turbofish.as_ref());
             let expected_args = expected
                 .args
                 .iter()
@@ -106,8 +105,18 @@ fn chains() -> impl Strategy<Value = Chain> {
         "[a-z ,]{0,12}".prop_map(Argument::Text),
         (0u8..4).prop_map(Argument::Qualified),
     ];
-    let call = (0u8..4, any::<bool>(), prop::collection::vec(argument, 0..4))
-        .prop_map(|(id, generic, args)| Call { id, generic, args });
+    let turbofish = prop_oneof![
+        Just(None),
+        Just(Some("::<String>")),
+        Just(Some("::<Result<A, B>, fn() -> C>")),
+    ];
+    let call = (0u8..4, turbofish, prop::collection::vec(argument, 0..4)).prop_map(
+        |(id, turbofish, args)| Call {
+            id,
+            turbofish,
+            args,
+        },
+    );
     (
         prop::collection::vec(0u8..4, 1..5),
         any::<bool>(),
@@ -184,8 +193,10 @@ proptest! {
     #![proptest_config(property_config())]
 
     #[test]
-    fn chains_preserve_model_and_completion(chain in chains(), marker_id in 0u8..4) {
-        let marker = format!("complete{marker_id}");
+    fn chains_preserve_model_and_completion(
+        chain in chains(),
+        marker in prop_oneof!["complete[0-3]", Just("r#type".to_owned())],
+    ) {
         let options = ChainParseOptions::new().completion_marker(&marker);
         let tokens: TokenStream = chain.source(&marker).parse().unwrap();
         let parsed = AttributeChain::parse_tokens_with_options(tokens.clone(), &options).unwrap();

@@ -70,13 +70,19 @@ impl ChainParseOptions {
         self
     }
 
-    fn completion_marker_ident(&self) -> Result<Ident> {
-        syn::parse_str(&self.completion_marker).map_err(|_| {
-            Error::new(
-                Span::call_site(),
-                "completion marker must be a valid Rust identifier",
-            )
-        })
+    fn completion_marker_ident(&self, dot: Span) -> Result<Ident> {
+        // Parsing alone also accepts surrounding whitespace and comments,
+        // but explicit probes compare the identifier to the entire setting.
+        if let Ok(mut marker) = syn::parse_str::<Ident>(&self.completion_marker)
+            && marker == self.completion_marker.as_str()
+        {
+            marker.set_span(dot);
+            return Ok(marker);
+        }
+        Err(Error::new(
+            dot,
+            "completion marker must be a valid Rust identifier",
+        ))
     }
 }
 
@@ -88,6 +94,8 @@ impl ChainParseOptions {
 ///
 /// Qualified-self roots such as `<T as Trait>::Builder` are rejected because
 /// their type qualification cannot be represented by the stored [`Path`].
+/// Outer attributes on the chain or its receivers are also rejected because
+/// expansion would discard them. Attributes on call arguments are preserved.
 #[derive(Clone, Debug)]
 pub struct AttributeChain {
     root: Path,
@@ -144,6 +152,7 @@ impl AttributeChain {
         matches!(self.completion, ChainCompletion::DotProbe { .. })
     }
 
+    /// Return the explicit marker or a recovered marker carrying the trailing dot's span.
     pub fn completion_marker(&self) -> Option<&Ident> {
         match &self.completion {
             ChainCompletion::None => None,
@@ -322,11 +331,14 @@ fn parse_chain_with_options(
                 (expr, fork)
             }
         },
-        Err(_) => {
+        Err(_) if input.is_empty() || input.peek(Token![,]) => {
+            return Err(invalid_chain_syntax_error(input));
+        },
+        Err(error) => {
             let fallback = input.fork();
             match parse_trailing_dot_probe_expr(&fallback, TokenStream::new(), options)? {
                 Some(expr) => (expr, fallback),
-                None => return Err(invalid_chain_syntax_error(input)),
+                None => return Err(error),
             }
         },
     };
@@ -356,22 +368,53 @@ fn parse_trailing_dot_probe_expr(
         return Ok(None);
     }
 
-    let mut saw_token = false;
-    let mut ends_with_dot = false;
+    // Angle brackets are not token groups. Let syn consume qualified roots
+    // and turbofishes whole so only list separators stop recovery.
+    if probe_expr.is_empty() && input.peek(Token![<]) {
+        let Ok(path) = input.parse::<syn::ExprPath>() else {
+            return Ok(None);
+        };
+        path.to_tokens(&mut probe_expr);
+    }
+
+    let mut trailing_dot = None;
 
     while !input.is_empty() && !input.peek(Token![,]) {
+        if input.peek(Token![::]) && input.peek3(Token![<]) {
+            let Ok(args) = AngleBracketedGenericArguments::parse_turbofish(input) else {
+                return Ok(None);
+            };
+            args.to_tokens(&mut probe_expr);
+            trailing_dot = None;
+            continue;
+        }
+
         let token: TokenTree = input.parse()?;
-        ends_with_dot = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '.');
-        probe_expr.extend(token.to_token_stream());
-        saw_token = true;
+        trailing_dot = match &token {
+            TokenTree::Punct(punct) if punct.as_char() == '.' => Some(punct.span()),
+            _ => None,
+        };
+        probe_expr.extend([token]);
     }
 
-    if !saw_token || !ends_with_dot {
+    let Some(dot) = trailing_dot else {
         return Ok(None);
-    }
+    };
 
-    probe_expr.extend(options.completion_marker_ident()?.to_token_stream());
+    options
+        .completion_marker_ident(dot)?
+        .to_tokens(&mut probe_expr);
     Ok(syn::parse2::<Expr>(probe_expr).ok())
+}
+
+fn reject_chain_attributes(attrs: &[syn::Attribute]) -> Result<()> {
+    if let Some(attr) = attrs.first() {
+        return Err(Error::new_spanned(
+            attr,
+            "outer attributes are not supported on attribute chains",
+        ));
+    }
+    Ok(())
 }
 
 fn analyze_chain_expr(
@@ -380,9 +423,16 @@ fn analyze_chain_expr(
     options: &ChainParseOptions,
 ) -> Result<Option<(Path, Vec<ChainCall>, ChainCompletion)>> {
     match expr {
-        Expr::Group(group) => analyze_chain_expr(&group.expr, is_terminal, options),
-        Expr::Paren(paren) => analyze_chain_expr(&paren.expr, is_terminal, options),
+        Expr::Group(group) => {
+            reject_chain_attributes(&group.attrs)?;
+            analyze_chain_expr(&group.expr, is_terminal, options)
+        },
+        Expr::Paren(paren) => {
+            reject_chain_attributes(&paren.attrs)?;
+            analyze_chain_expr(&paren.expr, is_terminal, options)
+        },
         Expr::Field(field) => {
+            reject_chain_attributes(&field.attrs)?;
             let Some((root, calls, _completion)) = analyze_chain_expr(&field.base, false, options)?
             else {
                 return Ok(None);
@@ -408,6 +458,7 @@ fn analyze_chain_expr(
             )))
         },
         Expr::MethodCall(method_call) => {
+            reject_chain_attributes(&method_call.attrs)?;
             let Some((root, mut calls, _completion)) =
                 analyze_chain_expr(&method_call.receiver, false, options)?
             else {
@@ -422,6 +473,7 @@ fn analyze_chain_expr(
             Ok(Some((root, calls, ChainCompletion::None)))
         },
         Expr::Path(path) => {
+            reject_chain_attributes(&path.attrs)?;
             if let Some(qself) = &path.qself {
                 return Err(Error::new(
                     qself.lt_token.span,
@@ -529,12 +581,61 @@ mod tests {
             "<T as Trait>::Builder",
             "<T as Trait>::Builder.min(0)",
             "<T as Trait>::Builder.",
+            "<T as Trait<A, B>>::Builder.",
         ] {
             let error = parse_str::<AttributeChain>(input).expect_err("qualified root");
             assert!(
                 error.to_string().contains("qualified self"),
                 "{input}: {error}"
             );
+        }
+    }
+
+    #[test]
+    fn rejects_outer_attributes_at_the_attribute_span() {
+        for source in [
+            "#[cfg(test)] Root",
+            "#[cfg(test)] Root.first()",
+            "#[cfg(test)] (Root.first())",
+            "(#[cfg(test)] Root).first()",
+            "(#[cfg(test)] Root.first()).second().",
+            "#[cfg(test)] Root.raCompletionMarker",
+            "#[cfg(test)] Root.first().",
+        ] {
+            let error = parse_str::<AttributeChain>(source).expect_err(source);
+            assert!(
+                error.to_string().contains("outer attributes"),
+                "{source}: {error}"
+            );
+            assert_eq!(
+                error.span().source_text().as_deref(),
+                Some("#[cfg(test)]"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_outer_attributes_on_invisible_groups() {
+        let group = proc_macro2::Group::new(proc_macro2::Delimiter::None, quote!(Root));
+        let error = syn::parse2::<AttributeChain>(quote!(#[cfg(test)] #group))
+            .expect_err("attribute on grouped receiver");
+        assert!(error.to_string().contains("outer attributes"), "{error}");
+    }
+
+    #[test]
+    fn preserves_attributes_on_call_arguments() {
+        for suffix in ["", "."] {
+            let source = format!("Root.first(#[cfg(test)] value){suffix}");
+            let chain = parse_str::<AttributeChain>(&source).expect("attributed argument");
+            let expected: Expr = parse_quote!(
+                #[cfg(test)]
+                value
+            );
+            assert_eq!(chain.calls()[0].args(), std::slice::from_ref(&expected));
+            let reparsed = syn::parse2::<AttributeChain>(quote!(#chain)).expect("quoted chain");
+            assert_eq!(reparsed.calls()[0].args(), &[expected]);
+            assert_eq!(reparsed.has_completion_probe(), !suffix.is_empty());
         }
     }
 
@@ -552,6 +653,21 @@ mod tests {
         assert!(parse_str::<AttributeChain>("make_faker() + other").is_err());
         assert!(parse_str::<AttributeChain>("left + right.").is_err());
         assert!(parse_str::<AttributeChain>("RangeValidation::<_>..").is_err());
+    }
+
+    #[test]
+    fn malformed_arguments_keep_the_inner_parse_error() {
+        let call = "Root.map(1, , 2)";
+        let expected = parse_str::<Expr>(call).expect_err("missing argument");
+        for suffix in ["", "."] {
+            let source = format!("First, next = {call}{suffix}, Last");
+            let error = parse_str::<ChainList>(&source).expect_err("invalid second entry");
+            assert_eq!(
+                error.span().start().column,
+                "First, next = Root.map(1, ".len()
+            );
+            assert_eq!(error.to_string(), expected.to_string());
+        }
     }
 
     #[test]
@@ -606,6 +722,38 @@ mod tests {
     }
 
     #[test]
+    fn completion_spans_distinguish_inserted_and_explicit_markers() {
+        let list: ChainList = parse_str("Root.map::<A, B>()., Next.raCompletionMarker")
+            .expect("both probes should parse");
+        let recovered = list.entries()[0].chain().completion_marker().unwrap();
+        let explicit = list.entries()[1].chain().completion_marker().unwrap();
+
+        assert_eq!(recovered.span().source_text().as_deref(), Some("."));
+        assert_eq!(recovered.span().start().column, "Root.map::<A, B>()".len());
+        assert_eq!(
+            explicit.span().source_text().as_deref(),
+            Some(DEFAULT_COMPLETION_MARKER)
+        );
+    }
+
+    #[test]
+    fn invalid_marker_errors_point_to_the_recovery_dot() {
+        for marker in ["not a marker", " complete ", "complete /* comment */"] {
+            let options = ChainParseOptions::new().completion_marker(marker);
+            let error = AttributeChain::parse_tokens_with_options(
+                "Root.first().".parse().unwrap(),
+                &options,
+            )
+            .expect_err("expected invalid marker");
+            assert!(
+                error.to_string().contains("valid Rust identifier"),
+                "{marker}: {error}"
+            );
+            assert_eq!(error.span().source_text().as_deref(), Some("."));
+        }
+    }
+
+    #[test]
     fn parses_root_trailing_dot_completion_probe() {
         let chain: AttributeChain =
             parse_str("RangeValidation::<_>.").expect("root trailing dot should recover");
@@ -626,6 +774,26 @@ mod tests {
             compact(list.entries()[0].chain()),
             "RangeValidation::<_>.raCompletionMarker"
         );
+    }
+
+    #[test]
+    fn recovers_probes_with_generic_commas_before_list_separators() {
+        let list: ChainList =
+            parse_str("Root::<A, B>., next = Other.map::<Result<A, B>, fn() -> C>(value)., Last")
+                .expect("generic commas belong to their chain");
+
+        let entries = list.entries();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            compact(entries[0].chain()),
+            "Root::<A,B>.raCompletionMarker"
+        );
+        assert_eq!(entries[1].label().unwrap(), "next");
+        assert_eq!(
+            compact(entries[1].chain()),
+            "Other.map::<Result<A,B>,fn()->C>(value).raCompletionMarker"
+        );
+        assert_eq!(compact(entries[2].chain()), "Last");
     }
 
     #[test]
@@ -690,20 +858,6 @@ mod tests {
             Some("completeHere".to_owned())
         );
         assert_eq!(compact(&chain), "RangeValidation::<_>.min(0).completeHere");
-    }
-
-    #[test]
-    fn rejects_invalid_custom_completion_marker() {
-        let options = ChainParseOptions::new().completion_marker("not a marker");
-        let err =
-            AttributeChain::parse_tokens_with_options(quote!(RangeValidation::<_>.), &options)
-                .expect_err("invalid completion marker should error");
-
-        assert!(
-            err.to_string()
-                .contains("completion marker must be a valid Rust identifier"),
-            "{err}"
-        );
     }
 
     #[test]

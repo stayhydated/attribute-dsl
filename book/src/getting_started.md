@@ -15,7 +15,7 @@ Add `attribute-dsl` alongside the syntax dependencies used by the macro:
 
 ```toml
 [dependencies]
-attribute-dsl = "0.2"
+attribute-dsl = "0.3"
 proc-macro2 = "1.0"
 quote = "1.0"
 syn = { features = [ "full" ], version = "3.0" }

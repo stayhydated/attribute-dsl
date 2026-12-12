@@ -29,6 +29,12 @@ paths and `::<T>` generic arguments. Parentheses around a complete chain are
 accepted and normalized to the same parsed model. A `ChainList` and the contents
 of a `NamedChainGroup` may be empty, and lists may end with a comma.
 
+Outer attributes on a chain or its receivers would be lost during expansion,
+so the parser rejects them at the attribute. To apply an entire helper
+attribute conditionally, use `#[cfg_attr(test, column(Root.first()))]` on the
+field. Attributes inside arguments, as in `Root.first(#[cfg(test)] value)`,
+remain part of the parsed expression.
+
 The terminal marker defaults to `raCompletionMarker`. With completion enabled,
 a trailing dot inserts that marker; see [Emit completion probes](completion_probes.md).
 
@@ -81,6 +87,9 @@ the consumer macro.
 | `<T as Trait>::Root` | Use an unqualified or module-qualified root; a `syn::Path` cannot preserve a qualified-self type. |
 | `Root.field` | Use a method call, or reserve the configured terminal marker for completion probes. |
 | `left + right` | Parse the expression with `syn` directly instead of `AttributeChain`. |
+
+Propagate parse errors with `?` so malformed arguments such as the missing
+expression in `Root.map(1, , 2)` point to the offending comma.
 
 Perform domain checks after parsing and attach each `syn::Error` to the
 narrowest relevant path, method, or argument node.

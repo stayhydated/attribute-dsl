@@ -1,6 +1,6 @@
 # attribute-dsl integration patterns
 
-These patterns use `attribute-dsl` 0.2 with `syn` 3. Parsing examples assume a
+These patterns use `attribute-dsl` 0.3 with `syn` 3. Parsing examples assume a
 `syn::Attribute` named `attr` inside a function returning `syn::Result`. The
 substitution and expansion examples also use a parsed `chain` and a
 `syn::Field` named `field`.
@@ -26,6 +26,10 @@ let group = attr.parse_args::<attribute_dsl::NamedChainGroup>()?;
 The four lines are alternatives; choose the one matching the consumer's
 complete outer grammar.
 
+Keep outer attributes off the chain and its receivers. Use `cfg_attr` on the
+field to conditionally apply a helper attribute. Preserve attributes on call
+arguments when quoting the parsed expressions.
+
 ## Substitute the subject type
 
 Replace `_` in a parsed root with the annotated field type:
@@ -42,6 +46,9 @@ Use `substitute_infer_in_type` for a standalone `syn::Type` and
 `split_terminal_single_type_arg(path, "validator")?` when absent, inferred, and
 explicit final type arguments select different expansion behavior.
 
+Quote the substituted tree directly. Preserve any parentheses the helper
+adds around bounds, as in `&(dyn Send + Sync)`.
+
 Root substitution leaves call arguments and method turbofish as parsed. If `_`
 inside a call argument also denotes the subject type, apply
 `substitute_infer_in_expr` to that argument before quoting it. Handle method
@@ -49,15 +56,11 @@ type arguments according to the consumer's grammar.
 
 ## Quote calls and completion
 
-Preserve every parsed call component:
+Quote the calls directly. Each `ChainCall` includes the leading dot, method,
+optional turbofish, and arguments.
 
 ```rust
-let calls = chain.calls().iter().map(|call| {
-    let method = call.method();
-    let turbofish = call.turbofish();
-    let args = call.args();
-    quote::quote! { .#method #turbofish (#(#args),*) }
-});
+let calls = chain.calls();
 
 let completion = chain
     .completion_marker()
@@ -74,7 +77,9 @@ the real receiver type before the marker access.
 
 ## Configure direct chain parsing
 
-Use custom options when parsing `AttributeChain` directly:
+Use the exact marker identifier without spaces or comments. Quote the returned
+identifier directly to preserve the span of the trailing dot or explicit marker.
+Configure the marker when parsing `AttributeChain` directly:
 
 ```rust
 let options = attribute_dsl::ChainParseOptions::new()

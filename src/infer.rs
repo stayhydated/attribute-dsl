@@ -85,6 +85,8 @@ pub fn split_terminal_single_type_arg(
 /// Traverses parsed type nodes, including qualified-self types and types inside
 /// const expressions. Macro token bodies are opaque and remain unchanged.
 /// Placeholders inside the replacement itself are not substituted.
+/// Bounds joined by `+` are parenthesized where Rust requires a type without
+/// a top-level `+`, such as the target of a reference.
 pub fn substitute_infer_in_type(ty: &Type, replacement: &Type) -> Type {
     let mut ty = ty.clone();
     InferSubstitutor { replacement }.visit_type_mut(&mut ty);
@@ -113,13 +115,60 @@ struct InferSubstitutor<'a> {
     replacement: &'a Type,
 }
 
+impl InferSubstitutor<'_> {
+    // Group the placeholder before traversal so the normal visitor still
+    // handles nested types and never descends into a replacement.
+    fn group_bounds_if_needed(&self, ty: &mut Type) {
+        if !matches!(ty, Type::Infer(_)) {
+            return;
+        }
+        let bounds = match self.replacement {
+            Type::TraitObject(object) => &object.bounds,
+            Type::ImplTrait(opaque) => &opaque.bounds,
+            _ => return,
+        };
+        if bounds.len() > 1 || bounds.trailing_punct() {
+            *ty = Type::Paren(syn::TypeParen {
+                attrs: Vec::new(),
+                paren_token: syn::token::Paren(ty.span()),
+                elem: Box::new(ty.clone()),
+            });
+        }
+    }
+
+    fn group_output(&self, output: &mut syn::ReturnType) {
+        if let syn::ReturnType::Type(_, ty) = output {
+            self.group_bounds_if_needed(ty);
+        }
+    }
+}
+
 impl visit_mut::VisitMut for InferSubstitutor<'_> {
     fn visit_type_mut(&mut self, node: &mut Type) {
-        if matches!(node, Type::Infer(_)) {
-            *node = self.replacement.clone();
-        } else {
-            visit_mut::visit_type_mut(self, node);
+        match node {
+            Type::Infer(_) => {
+                *node = self.replacement.clone();
+                return;
+            },
+            Type::Reference(reference) => self.group_bounds_if_needed(&mut reference.elem),
+            Type::Ptr(pointer) => self.group_bounds_if_needed(&mut pointer.elem),
+            Type::FnPtr(function) => self.group_output(&mut function.output),
+            _ => {},
         }
+        visit_mut::visit_type_mut(self, node);
+    }
+
+    fn visit_parenthesized_generic_arguments_mut(
+        &mut self,
+        args: &mut syn::ParenthesizedGenericArguments,
+    ) {
+        self.group_output(&mut args.output);
+        visit_mut::visit_parenthesized_generic_arguments_mut(self, args);
+    }
+
+    fn visit_expr_cast_mut(&mut self, cast: &mut syn::ExprCast) {
+        self.group_bounds_if_needed(&mut cast.ty);
+        visit_mut::visit_expr_cast_mut(self, cast);
     }
 }
 
@@ -374,6 +423,49 @@ mod tests {
             substitute_infer_in_path(&path, &replacement),
             parse_quote!(Buffer<{ size_of::<String>() }>)
         );
+    }
+
+    #[test]
+    fn groups_bounds_in_references_and_pointers_when_quoted() {
+        let replacement: Type = parse_quote!(dyn Iterator<Item = _> + Send);
+        let path: Path = syn::parse_str("Root::<&'static _, *mut _, Box<_>,>").unwrap();
+        let output = substitute_infer_in_path(&path, &replacement);
+        let expected: Path = parse_quote!(
+            Root::<
+                &'static (dyn Iterator<Item = _> + Send),
+                *mut (dyn Iterator<Item = _> + Send),
+                Box<dyn Iterator<Item = _> + Send>,
+            >
+        );
+        let reparsed: Path = syn::parse2(quote::quote!(#output)).expect("valid generic arguments");
+        assert_eq!(reparsed, expected);
+    }
+
+    #[test]
+    fn keeps_return_type_bounds_inside_the_callable() {
+        let replacement: Type = parse_quote!(dyn Display + Sync);
+        let input: Type = parse_quote!((fn() -> _, dyn Fn() -> _ + Send));
+        let output = substitute_infer_in_type(&input, &replacement);
+        let reparsed: Type = syn::parse2(quote::quote!(#output)).expect("valid return types");
+        assert_eq!(
+            reparsed,
+            parse_quote!((
+                fn() -> (dyn Display + Sync),
+                dyn Fn() -> (dyn Display + Sync) + Send
+            ))
+        );
+    }
+
+    #[test]
+    fn keeps_bounds_inside_casts_and_impl_trait_references() {
+        let expr: Expr = parse_quote!(value as _);
+        let output = substitute_infer_in_expr(&expr, &parse_quote!(dyn Display + Send));
+        let reparsed: Expr = syn::parse2(quote::quote!(#output)).expect("valid cast syntax");
+        assert_eq!(reparsed, parse_quote!(value as (dyn Display + Send)));
+
+        let reference =
+            substitute_infer_in_type(&parse_quote!(&_), &parse_quote!(impl Display + Send));
+        assert_eq!(reference, parse_quote!(&(impl Display + Send)));
     }
 
     #[test]

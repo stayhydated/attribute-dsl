@@ -22,6 +22,9 @@ Requires Rust 1.100 or newer. Its public syntax nodes use `syn` 3.
 - Inspect or replace `_` type placeholders in paths, types, and expressions.
 - Return `syn::Error` values for spanned proc-macro diagnostics.
 
+The parser rejects outer attributes on a chain or its receivers, such as
+`#[cfg(test)] Root.first()`. It preserves attributes inside call arguments.
+
 Consumers keep ownership of domain validation, constructors, and generated
 Rust.
 

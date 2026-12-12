@@ -38,6 +38,6 @@ pub enum BuildCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum PreviewCommand {
-    /// Preview the generated static site with its GitHub Pages base path
+    /// Serve the generated static site with Bun at its GitHub Pages base path
     Web,
 }

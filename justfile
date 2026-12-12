@@ -23,8 +23,11 @@ clippy:
 check:
     cargo check --workspace --all-features --all-targets --locked
 
-test:
+test: && doctest
     cargo test --workspace --all-features --all-targets --locked
+
+# Run workspace doctests, including README and book examples.
+doctest:
     cargo test --workspace --all-features --doc --locked
 
 cov:
@@ -33,6 +36,7 @@ cov:
 test-publish:
     cargo publish --dry-run --locked --allow-dirty
 
+# Rebuild and open the workspace API documentation.
 test-docs:
     cargo clean --doc
     cargo doc --workspace --all-features --no-deps --locked --open
@@ -48,6 +52,7 @@ web-build:
 web: web-build
     dx serve --package web
 
+# Build and serve the static site locally with Bun.
 web-preview: web-build
     cargo xtask preview web
 

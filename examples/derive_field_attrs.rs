@@ -6,22 +6,54 @@ use syn::{Data, DeriveInput, Field, Fields, parse_quote};
 fn main() -> syn::Result<()> {
     let input: DeriveInput = parse_quote! {
         struct Input {
-            #[attribute_dsl(RootType::<_>.first(1).)]
+            #[attribute_dsl(RootType::<_>.first(1).map::<A, B>(x, y).)]
             value: i32,
         }
     };
 
-    let expanded = expand_derive(&input)?;
-    assert_eq!(
-        compact(&expanded),
-        "implInput{fn__attribute_dsl_probe(){let_=RootType::<i32>::builder_for(stringify!(value)).first(1).raCompletionMarker;}}"
-    );
+    let expanded: syn::ItemImpl = syn::parse2(expand_derive(&input)?)?;
+    let expected: syn::ItemImpl = parse_quote! {
+        impl Input {
+            fn __attribute_dsl_probe() {
+                let _ = RootType::<i32>::builder_for(stringify!(value))
+                    .first(1).map::<A, B>(x, y).raCompletionMarker;
+            }
+        }
+    };
+    assert_eq!(expanded, expected);
 
+    Ok(())
+}
+
+#[test]
+fn expands_field_with_completion_probe() -> syn::Result<()> {
+    main()
+}
+
+#[test]
+fn preserves_generics_and_where_clause_in_the_generated_impl() -> syn::Result<()> {
+    let input: DeriveInput = parse_quote! {
+        struct Input<'a, T, const N: usize = 4> where T: Copy {
+            #[attribute_dsl(RootType::<_>)]
+            items: &'a [T; N],
+        }
+    };
+
+    let expanded: syn::ItemImpl = syn::parse2(expand_derive(&input)?)?;
+    let expected: syn::ItemImpl = parse_quote! {
+        impl<'a, T, const N: usize> Input<'a, T, N> where T: Copy {
+            fn __attribute_dsl_probe() {
+                let _ = RootType::<&'a [T; N]>::builder_for(stringify!(items));
+            }
+        }
+    };
+    assert_eq!(expanded, expected);
     Ok(())
 }
 
 fn expand_derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     let struct_ident = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let mut field_expansions = Vec::new();
 
     for field in named_fields(input)? {
@@ -29,7 +61,7 @@ fn expand_derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
 
     Ok(quote! {
-        impl #struct_ident {
+        impl #impl_generics #struct_ident #ty_generics #where_clause {
             fn __attribute_dsl_probe() {
                 #(#field_expansions)*
             }
@@ -67,12 +99,7 @@ fn expand_field_attrs(field: &Field) -> syn::Result<Vec<TokenStream>> {
         let chain = attr.parse_args::<AttributeChain>()?;
         let root = substitute_infer_in_path(chain.root_path(), &field.ty);
 
-        let calls = chain.calls().iter().map(|call| {
-            let method = call.method();
-            let turbofish = call.turbofish();
-            let args = call.args();
-            quote! { .#method #turbofish (#(#args),*) }
-        });
+        let calls = chain.calls();
 
         let completion = chain
             .completion_marker()
@@ -85,12 +112,4 @@ fn expand_field_attrs(field: &Field) -> syn::Result<Vec<TokenStream>> {
     }
 
     Ok(expansions)
-}
-
-fn compact(tokens: &TokenStream) -> String {
-    tokens
-        .to_string()
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect()
 }

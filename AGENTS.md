@@ -53,16 +53,19 @@ commands. `README.md` is included as the crate documentation.
   It defaults to 64 cases per property; use `PROPTEST_CASES=512` with that
   command for a larger local run. `PROPTEST_RNG_SEED` can replay a chosen seed.
 - Derive-style example: `cargo run -p attribute-dsl --example derive_field_attrs --locked`.
-- README or crate examples: `cargo test -p attribute-dsl --doc --locked`.
-  `just test-docs` builds and opens rustdoc; it does not execute doctests.
-- Book content: `MDBOOK_BUILD__CREATE_MISSING=false mdbook build book`.
-  Run the Rust snippets against a fresh crate build as shown below.
+- Run README and book snippets with `just doctest` or
+  `cargo test -p attribute-dsl --doc --locked`. Use `just test-docs` to rebuild
+  and open the API documentation.
+- Run `cargo run --package xtask --locked -- build book` to build the book.
+  Create each chapter file before linking it in `book/src/SUMMARY.md`.
+  Add new chapters with Rust examples to the doctest module in `src/lib.rs`.
 - Markdown: `rumdl check README.md AGENTS.md book/src skills/use-attribute-dsl`.
 - Skill changes: run the skill creator's `quick_validate.py` helper on
   `skills/use-attribute-dsl` when available, then check its patterns against
   the public API and consumer example.
-- Pages or output-generation changes: `just web-build`; use
-  `just web-preview` to inspect the assembled site.
+- Build the Pages site with `just web-build`. To build and serve it locally,
+  use `just web-preview`. To serve an existing `web/dist`, run
+  `cargo xtask preview web`. Both preview commands require `bun` on `PATH`.
 
 Use the relevant `just check`, `just clippy`, and `just test` recipes for
 workspace Rust changes. `just quality` checks derive order, TOML, Markdown, spelling, workflows, and shell
@@ -71,12 +74,3 @@ without modifying files. `.github/workflows/ci.yml` defines the merge checks;
 
 Use actionlint 1.7.12 locally, matching CI's
 `rhysd/actionlint:1.7.12` container tag.
-
-For book snippets, use a fresh target directory so rustdoc can resolve one
-build of each dependency:
-
-```bash
-book_target=$(mktemp -d)
-cargo build -p attribute-dsl --lib --locked --target-dir "$book_target"
-MDBOOK_BUILD__CREATE_MISSING=false mdbook test book -L "$book_target/debug/deps"
-```
