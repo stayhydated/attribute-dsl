@@ -37,9 +37,9 @@ a path-rooted call chain.
    relevant node.
 
 Enable completion probes only when the expansion places the marker after a real
-typed receiver. Otherwise parse `AttributeChain` with completion probes
-disabled. Custom options apply to direct chain parsing; the composite `Parse`
-implementations use the defaults.
+typed receiver. Otherwise use `ChainParser::strict()` with the parser matching
+the outer syntax. Use `ChainParser::new(options)` for a custom marker across
+all entries. The ordinary `Parse` implementations use the defaults.
 
 ## Check the contract
 

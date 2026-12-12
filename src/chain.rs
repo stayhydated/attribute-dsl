@@ -1,7 +1,6 @@
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens as _, quote};
 use syn::parse::{Parse, ParseStream, discouraged::Speculative as _};
-use syn::punctuated::Punctuated;
 use syn::spanned::Spanned as _;
 use syn::{AngleBracketedGenericArguments, Error, Expr, Ident, Path, Result, Token, parenthesized};
 
@@ -13,7 +12,7 @@ use syn::{AngleBracketedGenericArguments, Error, Expr, Ident, Path, Result, Toke
 /// cursor.
 pub const DEFAULT_COMPLETION_MARKER: &str = "raCompletionMarker";
 
-/// Parser options for [`AttributeChain`].
+/// Options for [`AttributeChain`] and [`ChainParser`].
 #[derive(Clone, Debug)]
 pub struct ChainParseOptions {
     completion_marker: String,
@@ -83,6 +82,56 @@ impl ChainParseOptions {
             dot,
             "completion marker must be a valid Rust identifier",
         ))
+    }
+}
+
+/// Apply one set of completion options to every chain in an attribute.
+///
+/// Pass the selected parser to [`syn::Attribute::parse_args_with`] or use
+/// [`syn::parse::Parser`] to parse tokens or strings. The syntax types' own
+/// [`Parse`] implementations continue to use the default options.
+///
+/// ```
+/// use attribute_dsl::ChainParser;
+///
+/// let attr: syn::Attribute = syn::parse_quote!(#[check(each(First, next = Other.))]);
+/// let parser = ChainParser::strict();
+/// assert!(attr.parse_args_with(parser.group()).is_err());
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct ChainParser {
+    options: ChainParseOptions,
+}
+
+impl ChainParser {
+    /// Use the given options for all four syntax forms.
+    pub fn new(options: ChainParseOptions) -> Self {
+        Self { options }
+    }
+
+    /// Reject trailing dots and explicit completion markers.
+    pub fn strict() -> Self {
+        Self::new(ChainParseOptions::new().allow_completion_probe(CompletionProbeParsing::Disabled))
+    }
+
+    /// Parse one [`AttributeChain`].
+    pub fn chain(&self) -> impl Fn(ParseStream<'_>) -> Result<AttributeChain> {
+        |input| AttributeChain::parse_with_options(input, &self.options)
+    }
+
+    /// Parse one optionally labeled [`ChainEntry`].
+    pub fn entry(&self) -> impl Fn(ParseStream<'_>) -> Result<ChainEntry> {
+        |input| ChainEntry::parse_with_options(input, &self.options)
+    }
+
+    /// Parse a comma-separated [`ChainList`], allowing a trailing comma.
+    pub fn list(&self) -> impl Fn(ParseStream<'_>) -> Result<ChainList> {
+        |input| ChainList::parse_with_options(input, &self.options)
+    }
+
+    /// Parse a [`NamedChainGroup`] and all its entries.
+    pub fn group(&self) -> impl Fn(ParseStream<'_>) -> Result<NamedChainGroup> {
+        |input| NamedChainGroup::parse_with_options(input, &self.options)
     }
 }
 
@@ -234,6 +283,12 @@ pub struct ChainEntry {
 }
 
 impl ChainEntry {
+    fn parse_with_options(input: ParseStream<'_>, options: &ChainParseOptions) -> Result<Self> {
+        let label = parse_optional_label(input)?;
+        let chain = AttributeChain::parse_with_options(input, options)?;
+        Ok(Self { label, chain })
+    }
+
     pub fn label(&self) -> Option<&Ident> {
         self.label.as_ref()
     }
@@ -249,9 +304,7 @@ impl ChainEntry {
 
 impl Parse for ChainEntry {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let label = parse_optional_label(input)?;
-        let chain = input.parse()?;
-        Ok(Self { label, chain })
+        Self::parse_with_options(input, &ChainParseOptions::default())
     }
 }
 
@@ -262,6 +315,19 @@ pub struct ChainList {
 }
 
 impl ChainList {
+    fn parse_with_options(input: ParseStream<'_>, options: &ChainParseOptions) -> Result<Self> {
+        // syn's parse_terminated_with takes a function pointer, so it cannot
+        // capture the options shared by these entries.
+        let mut entries = Vec::new();
+        while !input.is_empty() {
+            entries.push(ChainEntry::parse_with_options(input, options)?);
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
+            }
+        }
+        Ok(Self { entries })
+    }
+
     pub fn entries(&self) -> &[ChainEntry] {
         &self.entries
     }
@@ -277,14 +343,7 @@ impl ChainList {
 
 impl Parse for ChainList {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        if input.is_empty() {
-            return Ok(Self::default());
-        }
-
-        let entries = Punctuated::<ChainEntry, Token![,]>::parse_terminated(input)?
-            .into_iter()
-            .collect();
-        Ok(Self { entries })
+        Self::parse_with_options(input, &ChainParseOptions::default())
     }
 }
 
@@ -296,6 +355,14 @@ pub struct NamedChainGroup {
 }
 
 impl NamedChainGroup {
+    fn parse_with_options(input: ParseStream<'_>, options: &ChainParseOptions) -> Result<Self> {
+        let name = input.parse::<Ident>()?;
+        let content;
+        parenthesized!(content in input);
+        let entries = ChainList::parse_with_options(&content, options)?.into_entries();
+        Ok(Self { name, entries })
+    }
+
     pub fn name(&self) -> &Ident {
         &self.name
     }
@@ -307,11 +374,7 @@ impl NamedChainGroup {
 
 impl Parse for NamedChainGroup {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let name = input.parse::<Ident>()?;
-        let content;
-        parenthesized!(content in input);
-        let entries = content.parse::<ChainList>()?.into_entries();
-        Ok(Self { name, entries })
+        Self::parse_with_options(input, &ChainParseOptions::default())
     }
 }
 
@@ -513,6 +576,7 @@ fn invalid_chain_syntax_error(input: ParseStream<'_>) -> Error {
 mod tests {
     use super::*;
     use std::assert_matches;
+    use syn::parse::Parser as _;
     use syn::{parse_quote, parse_str};
 
     fn compact(tokens: impl quote::ToTokens) -> String {
@@ -858,6 +922,93 @@ mod tests {
             Some("completeHere".to_owned())
         );
         assert_eq!(compact(&chain), "RangeValidation::<_>.min(0).completeHere");
+    }
+
+    #[test]
+    fn strict_parser_rejects_both_probes_in_every_shape() {
+        let parser = ChainParser::strict();
+        for probe in ["Root.first().", "Root.raCompletionMarker"] {
+            let entry = format!("next = {probe}");
+            let list = format!("First, {entry}, Last");
+            let group = format!("each({list})");
+            assert!(parser.chain().parse_str(probe).is_err());
+            assert!(parser.entry().parse_str(&entry).is_err());
+            assert!(parser.list().parse_str(&list).is_err());
+            assert!(parser.group().parse_str(&group).is_err());
+
+            let default: NamedChainGroup = parse_str(&group).unwrap();
+            assert!(default.entries()[1].chain().has_completion_probe());
+        }
+
+        // A method call with the marker's name is an ordinary call.
+        let attr: syn::Attribute =
+            parse_quote!(#[check(each(First, next = Root.raCompletionMarker(),))]);
+        let group = attr.parse_args_with(parser.group()).unwrap();
+        assert_eq!(
+            group.entries()[1].chain().calls()[0].method(),
+            DEFAULT_COMPLETION_MARKER
+        );
+    }
+
+    #[test]
+    fn configured_parser_preserves_markers_and_spans_across_entries() {
+        let parser = ChainParser::new(ChainParseOptions::new().completion_marker("probe"));
+        let chain = parser.chain().parse2(quote!(Root.)).unwrap();
+        assert_eq!(chain.completion_marker().unwrap(), "probe");
+        let entry = parser.entry().parse_str("next = Root.probe").unwrap();
+        assert_eq!(entry.chain().completion_marker().unwrap(), "probe");
+
+        let source = "Root::<A, B>., next = Other.map::<C, D>().probe, Last,";
+        let list = parser.list().parse_str(source).unwrap();
+        let group = parser
+            .group()
+            .parse_str(&format!("each({source})"))
+            .unwrap();
+        for entries in [list.entries(), group.entries()] {
+            assert_eq!(entries.len(), 3);
+            let recovered = entries[0].chain().completion_marker().unwrap();
+            let explicit = entries[1].chain().completion_marker().unwrap();
+            assert_eq!(recovered, "probe");
+            assert_eq!(recovered.span().source_text().as_deref(), Some("."));
+            assert_eq!(entries[1].label().unwrap(), "next");
+            assert_eq!(explicit.span().source_text().as_deref(), Some("probe"));
+            assert_eq!(compact(entries[2].chain()), "Last");
+        }
+        assert!(
+            parser
+                .group()
+                .parse_str("each(First, Other.raCompletionMarker)")
+                .is_err()
+        );
+        assert!(parse_str::<ChainList>(source).is_err());
+    }
+
+    #[test]
+    fn configured_groups_validate_markers_only_at_recovery() {
+        let parser = ChainParser::new(ChainParseOptions::new().completion_marker("bad marker"));
+        assert!(parser.group().parse_str("each(First, Other)").is_ok());
+        let error = parser.group().parse_str("each(First, Other.)").unwrap_err();
+        assert!(error.to_string().contains("valid Rust identifier"));
+        assert_eq!(error.span().source_text().as_deref(), Some("."));
+    }
+
+    #[test]
+    fn lists_and_groups_keep_their_separator_rules() {
+        let parser = ChainParser::default();
+        for (source, valid) in [
+            ("", true),
+            ("First", true),
+            ("First, next = Other,", true),
+            (",", false),
+            (",First", false),
+            ("First,,Other", false),
+            ("First Other", false),
+            ("First, next = ,", false),
+        ] {
+            let group = format!("each({source})");
+            assert_eq!(parser.list().parse_str(source).is_ok(), valid, "{source}");
+            assert_eq!(parser.group().parse_str(&group).is_ok(), valid, "{group}");
+        }
     }
 
     #[test]

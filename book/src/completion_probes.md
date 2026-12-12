@@ -63,32 +63,55 @@ assert_eq!(
 
 Use the exact identifier spelling without surrounding spaces or comments.
 An invalid marker produces a `syn::Error` at the trailing dot during recovery.
-Custom `ChainParseOptions` apply to direct `AttributeChain` parsing;
-the `Parse` implementations for entries, lists, and groups use the defaults.
 
-## Reject probe syntax
+## Apply options to every entry
 
-Disable completion probes when the macro accepts only complete chains or cannot
-emit a typed receiver:
+Use `ChainParser::new(options)` to reuse the same settings across attributes.
+Select `chain()`, `entry()`, `list()`, or `group()` to match the outer syntax.
+Both recovered and explicit markers use those settings, even in later entries.
 
 ```rust
 # extern crate attribute_dsl;
-# extern crate quote;
-use attribute_dsl::{AttributeChain, ChainParseOptions, CompletionProbeParsing};
-use quote::quote;
+# extern crate syn;
+use attribute_dsl::{ChainParseOptions, ChainParser};
 
-let options = ChainParseOptions::new()
-    .allow_completion_probe(CompletionProbeParsing::Disabled);
-let result = AttributeChain::parse_tokens_with_options(
-    quote!(Root::<_>.first(1).),
-    &options,
-);
+let parser = ChainParser::new(ChainParseOptions::new().completion_marker("probe"));
+let attr: syn::Attribute = syn::parse_quote! {
+    #[check(each(Root::<A, B>., next = Other.probe))]
+};
+let group = attr.parse_args_with(parser.group())?;
+for entry in group.entries() {
+    assert_eq!(entry.chain().completion_marker().unwrap(), "probe");
+}
 
-assert!(result.is_err());
+# Ok::<(), syn::Error>(())
 ```
 
-Disabling probes rejects both trailing-dot recovery and an explicit terminal
-completion marker.
+For token streams or strings, import `syn::parse::Parser` and call
+`parser.list().parse2(tokens)` or `parser.list().parse_str(source)`.
+The ordinary `syn::parse::Parse` implementations still use the default options.
+
+## Reject probe syntax
+
+When a macro cannot emit a typed receiver, use `ChainParser::strict()`.
+Parsing fails at the offending entry, so the macro can propagate the error
+without scanning the parsed list for probes.
+
+```rust
+# extern crate attribute_dsl;
+# extern crate syn;
+use attribute_dsl::ChainParser;
+use syn::parse::Parser;
+
+let parser = ChainParser::strict();
+assert!(parser.list().parse_str("First, next = Other.").is_err());
+assert!(parser.list().parse_str("First, next = Other.raCompletionMarker").is_err());
+assert!(parser.list().parse_str("First, next = Other.first(1)").is_ok());
+```
+
+This is equivalent to setting
+`ChainParseOptions::new().allow_completion_probe(CompletionProbeParsing::Disabled)`.
+It rejects both trailing-dot recovery and an explicit terminal completion marker.
 
 ## Preserve later list entries
 

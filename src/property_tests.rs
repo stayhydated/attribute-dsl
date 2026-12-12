@@ -2,6 +2,7 @@ use super::*;
 use proc_macro2::TokenStream;
 use proptest::prelude::*;
 use quote::ToTokens as _;
+use syn::parse::Parser as _;
 use syn::{Expr, Path, Type};
 
 fn property_config() -> ProptestConfig {
@@ -216,7 +217,12 @@ proptest! {
         }).collect::<Vec<_>>();
         let source = sources.join(",");
         let list: ChainList = syn::parse_str(&source).unwrap();
-        let group: NamedChainGroup = syn::parse_str(&format!("each({source})")).unwrap();
+        let group_source = format!("each({source})");
+        let group: NamedChainGroup = syn::parse_str(&group_source).unwrap();
+        let strict = ChainParser::strict();
+        let complete = entries.iter().all(|(_, chain)| chain.probe == 0);
+        prop_assert_eq!(strict.list().parse_str(&source).is_ok(), complete);
+        prop_assert_eq!(strict.group().parse_str(&group_source).is_ok(), complete);
         prop_assert_eq!(group.name(), "each");
         prop_assert_eq!(list.entries().len(), entries.len());
         prop_assert_eq!(group.entries().len(), entries.len());
