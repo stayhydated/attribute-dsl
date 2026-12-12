@@ -19,6 +19,8 @@ Requires Rust 1.100 or newer. Its public syntax nodes use `syn` 3.
 - Retain `syn::Path`, `syn::Ident`, and `syn::Expr` nodes for syntax- and
   span-preserving expansion.
 - Recover a trailing dot as a typed rust-analyzer completion probe.
+- Use `ChainParser::strict()` to reject probes in any entry, or
+  `ChainParser::new(options)` to share a custom marker across entries.
 - Inspect or replace `_` type placeholders in paths, types, and expressions.
 - Return `syn::Error` values for spanned proc-macro diagnostics.
 

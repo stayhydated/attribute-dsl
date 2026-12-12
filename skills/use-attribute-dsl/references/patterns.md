@@ -1,6 +1,6 @@
 # attribute-dsl integration patterns
 
-These patterns use `attribute-dsl` 0.3 with `syn` 3. Parsing examples assume a
+These patterns use this checkout of `attribute-dsl` with `syn` 3. Parsing examples assume a
 `syn::Attribute` named `attr` inside a function returning `syn::Result`. The
 substitution and expansion examples also use a parsed `chain` and a
 `syn::Field` named `field`.
@@ -75,31 +75,31 @@ let expanded = quote::quote! {
 `builder_for` is the consumer-owned constructor in this example. It must return
 the real receiver type before the marker access.
 
-## Configure direct chain parsing
+## Configure completion parsing
 
 Use the exact marker identifier without spaces or comments. Quote the returned
 identifier directly to preserve the span of the trailing dot or explicit marker.
-Configure the marker when parsing `AttributeChain` directly:
+Choose `chain()`, `entry()`, `list()`, or `group()` to apply the same options to
+every chain in the attribute.
 
 ```rust
 let options = attribute_dsl::ChainParseOptions::new()
     .completion_marker("completeHere");
-let chain = attr.parse_args_with(|input| {
-    attribute_dsl::AttributeChain::parse_with_options(input, &options)
-})?;
+let parser = attribute_dsl::ChainParser::new(options);
+let group = attr.parse_args_with(parser.group())?;
 ```
 
 Disable both trailing-dot recovery and explicit marker syntax when the consumer
 does not emit typed completion probes:
 
 ```rust
-let options = attribute_dsl::ChainParseOptions::new().allow_completion_probe(
-    attribute_dsl::CompletionProbeParsing::Disabled,
-);
+let parser = attribute_dsl::ChainParser::strict();
+let list = attr.parse_args_with(parser.list())?;
 ```
 
-The composite `Parse` implementations for entries, lists, and groups use the
-default chain options.
+The ordinary `Parse` implementations use the default chain options.
+For a single chain, `AttributeChain::parse_with_options` and
+`AttributeChain::parse_tokens_with_options` also accept custom options.
 
 ## Focus consumer tests
 
