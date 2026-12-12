@@ -94,6 +94,8 @@ impl ChainParseOptions {
 ///
 /// Qualified-self roots such as `<T as Trait>::Builder` are rejected because
 /// their type qualification cannot be represented by the stored [`Path`].
+/// Outer attributes on the chain or its receivers are also rejected because
+/// expansion would discard them. Attributes on call arguments are preserved.
 #[derive(Clone, Debug)]
 pub struct AttributeChain {
     root: Path,
@@ -405,15 +407,32 @@ fn parse_trailing_dot_probe_expr(
     Ok(syn::parse2::<Expr>(probe_expr).ok())
 }
 
+fn reject_chain_attributes(attrs: &[syn::Attribute]) -> Result<()> {
+    if let Some(attr) = attrs.first() {
+        return Err(Error::new_spanned(
+            attr,
+            "outer attributes are not supported on attribute chains",
+        ));
+    }
+    Ok(())
+}
+
 fn analyze_chain_expr(
     expr: &Expr,
     is_terminal: bool,
     options: &ChainParseOptions,
 ) -> Result<Option<(Path, Vec<ChainCall>, ChainCompletion)>> {
     match expr {
-        Expr::Group(group) => analyze_chain_expr(&group.expr, is_terminal, options),
-        Expr::Paren(paren) => analyze_chain_expr(&paren.expr, is_terminal, options),
+        Expr::Group(group) => {
+            reject_chain_attributes(&group.attrs)?;
+            analyze_chain_expr(&group.expr, is_terminal, options)
+        },
+        Expr::Paren(paren) => {
+            reject_chain_attributes(&paren.attrs)?;
+            analyze_chain_expr(&paren.expr, is_terminal, options)
+        },
         Expr::Field(field) => {
+            reject_chain_attributes(&field.attrs)?;
             let Some((root, calls, _completion)) = analyze_chain_expr(&field.base, false, options)?
             else {
                 return Ok(None);
@@ -439,6 +458,7 @@ fn analyze_chain_expr(
             )))
         },
         Expr::MethodCall(method_call) => {
+            reject_chain_attributes(&method_call.attrs)?;
             let Some((root, mut calls, _completion)) =
                 analyze_chain_expr(&method_call.receiver, false, options)?
             else {
@@ -453,6 +473,7 @@ fn analyze_chain_expr(
             Ok(Some((root, calls, ChainCompletion::None)))
         },
         Expr::Path(path) => {
+            reject_chain_attributes(&path.attrs)?;
             if let Some(qself) = &path.qself {
                 return Err(Error::new(
                     qself.lt_token.span,
@@ -567,6 +588,54 @@ mod tests {
                 error.to_string().contains("qualified self"),
                 "{input}: {error}"
             );
+        }
+    }
+
+    #[test]
+    fn rejects_outer_attributes_at_the_attribute_span() {
+        for source in [
+            "#[cfg(test)] Root",
+            "#[cfg(test)] Root.first()",
+            "#[cfg(test)] (Root.first())",
+            "(#[cfg(test)] Root).first()",
+            "(#[cfg(test)] Root.first()).second().",
+            "#[cfg(test)] Root.raCompletionMarker",
+            "#[cfg(test)] Root.first().",
+        ] {
+            let error = parse_str::<AttributeChain>(source).expect_err(source);
+            assert!(
+                error.to_string().contains("outer attributes"),
+                "{source}: {error}"
+            );
+            assert_eq!(
+                error.span().source_text().as_deref(),
+                Some("#[cfg(test)]"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_outer_attributes_on_invisible_groups() {
+        let group = proc_macro2::Group::new(proc_macro2::Delimiter::None, quote!(Root));
+        let error = syn::parse2::<AttributeChain>(quote!(#[cfg(test)] #group))
+            .expect_err("attribute on grouped receiver");
+        assert!(error.to_string().contains("outer attributes"), "{error}");
+    }
+
+    #[test]
+    fn preserves_attributes_on_call_arguments() {
+        for suffix in ["", "."] {
+            let source = format!("Root.first(#[cfg(test)] value){suffix}");
+            let chain = parse_str::<AttributeChain>(&source).expect("attributed argument");
+            let expected: Expr = parse_quote!(
+                #[cfg(test)]
+                value
+            );
+            assert_eq!(chain.calls()[0].args(), std::slice::from_ref(&expected));
+            let reparsed = syn::parse2::<AttributeChain>(quote!(#chain)).expect("quoted chain");
+            assert_eq!(reparsed.calls()[0].args(), &[expected]);
+            assert_eq!(reparsed.has_completion_probe(), !suffix.is_empty());
         }
     }
 

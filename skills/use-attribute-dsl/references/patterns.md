@@ -26,6 +26,10 @@ let group = attr.parse_args::<attribute_dsl::NamedChainGroup>()?;
 The four lines are alternatives; choose the one matching the consumer's
 complete outer grammar.
 
+Keep outer attributes off the chain and its receivers. Use `cfg_attr` on the
+field to conditionally apply a helper attribute. Preserve attributes on call
+arguments when quoting the parsed expressions.
+
 ## Substitute the subject type
 
 Replace `_` in a parsed root with the annotated field type:

@@ -29,6 +29,12 @@ paths and `::<T>` generic arguments. Parentheses around a complete chain are
 accepted and normalized to the same parsed model. A `ChainList` and the contents
 of a `NamedChainGroup` may be empty, and lists may end with a comma.
 
+Outer attributes on a chain or its receivers would be lost during expansion,
+so the parser rejects them at the attribute. To apply an entire helper
+attribute conditionally, use `#[cfg_attr(test, column(Root.first()))]` on the
+field. Attributes inside arguments, as in `Root.first(#[cfg(test)] value)`,
+remain part of the parsed expression.
+
 The terminal marker defaults to `raCompletionMarker`. With completion enabled,
 a trailing dot inserts that marker; see [Emit completion probes](completion_probes.md).
 
