@@ -53,8 +53,9 @@ commands. `README.md` is included as the crate documentation.
   It defaults to 64 cases per property; use `PROPTEST_CASES=512` with that
   command for a larger local run. `PROPTEST_RNG_SEED` can replay a chosen seed.
 - Derive-style example: `cargo run -p attribute-dsl --example derive_field_attrs --locked`.
-- README and book snippets: `cargo test -p attribute-dsl --doc --locked`.
-  `just test-docs` builds and opens rustdoc; it does not execute doctests.
+- Run README and book snippets with `just doctest` or
+  `cargo test -p attribute-dsl --doc --locked`. Use `just test-docs` to rebuild
+  and open the API documentation.
 - Book content: `MDBOOK_BUILD__CREATE_MISSING=false mdbook build book`.
   Add new chapters with Rust examples to the doctest module in `src/lib.rs`.
 - Markdown: `rumdl check README.md AGENTS.md book/src skills/use-attribute-dsl`.
