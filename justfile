@@ -52,6 +52,7 @@ web-build:
 web: web-build
     dx serve --package web
 
+# Build and serve the static site locally with Bun.
 web-preview: web-build
     cargo xtask preview web
 
