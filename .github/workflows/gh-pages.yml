@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   deploy:
-    uses: stayhydated/shared/.github/workflows/deploy-pages-compat.yml@714a26e25ae1d5a30b3972949ae3514a362e7165
+    uses: stayhydated/shared/.github/workflows/deploy-pages-compat.yml@2792a80ed176a7d4e0736d41f775b745b25a1ecb
     with:
       build-command: |
         cargo xtask build book
