@@ -80,8 +80,9 @@ the real receiver type before the marker access.
 
 ## Configure completion parsing
 
-Use the exact marker identifier without spaces or comments. Quote the returned
-identifier directly to preserve the span of the trailing dot or explicit marker.
+Use the exact marker identifier without spaces or comments. Spell Rust 2024
+keywords as raw identifiers such as `r#gen`. Quote the returned identifier
+directly to preserve the span of the trailing dot or explicit marker.
 Choose `chain()`, `entry()`, `list()`, or `group()` to apply the same options to
 every chain in the attribute.
 

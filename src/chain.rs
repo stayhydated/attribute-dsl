@@ -51,8 +51,9 @@ impl ChainParseOptions {
 
     /// Set the field/method marker inserted when the input ends in a dot.
     ///
-    /// The marker must be a valid Rust identifier. Invalid markers cause
-    /// trailing-dot recovery to return a parse error.
+    /// Use a valid Rust 2024 identifier, including the raw prefix for reserved
+    /// words such as `r#gen`. Invalid markers cause trailing-dot recovery to
+    /// return a parse error.
     pub fn completion_marker(mut self, marker: impl Into<String>) -> Self {
         self.completion_marker = marker.into();
         self
@@ -433,11 +434,13 @@ fn parse_trailing_dot_probe_expr(
 
     // Angle brackets are not token groups. Let syn consume qualified roots
     // and turbofishes whole so only list separators stop recovery.
-    if probe_expr.is_empty() && input.peek(Token![<]) {
-        let Ok(path) = input.parse::<syn::ExprPath>() else {
-            return Ok(None);
-        };
-        path.to_tokens(&mut probe_expr);
+    if probe_expr.is_empty() && (input.peek(Token![<]) || input.peek(Token![#])) {
+        // An attribute may precede a qualified path or a parenthesized chain.
+        let fork = input.fork();
+        if let Ok(path) = fork.parse::<syn::ExprPath>() {
+            input.advance_to(&fork);
+            path.to_tokens(&mut probe_expr);
+        }
     }
 
     let mut trailing_dot = None;
@@ -510,6 +513,14 @@ fn analyze_chain_expr(
             }
             if !options.allow_completion_probe.is_enabled() {
                 return Ok(None);
+            }
+            // syn accepts `gen` for older editions, but emitting it unescaped
+            // would break the generated field access in Rust 2024.
+            if marker == "gen" {
+                return Err(Error::new(
+                    marker.span(),
+                    "use `r#gen` as the completion marker because Rust 2024 reserves `gen`",
+                ));
             }
 
             Ok(Some((
@@ -661,10 +672,13 @@ mod tests {
             "#[cfg(test)] Root",
             "#[cfg(test)] Root.first()",
             "#[cfg(test)] (Root.first())",
+            "#[cfg(test)] (Root.first()).",
             "(#[cfg(test)] Root).first()",
             "(#[cfg(test)] Root.first()).second().",
             "#[cfg(test)] Root.raCompletionMarker",
             "#[cfg(test)] Root.first().",
+            "#[cfg(test)] <T as Trait<A, B>>::Builder",
+            "#[cfg(test)] <T as Trait<A, B>>::Builder.",
         ] {
             let error = parse_str::<AttributeChain>(source).expect_err(source);
             assert!(
@@ -814,6 +828,22 @@ mod tests {
                 "{marker}: {error}"
             );
             assert_eq!(error.span().source_text().as_deref(), Some("."));
+        }
+    }
+
+    #[test]
+    fn completion_markers_respect_rust_2024_keywords() {
+        let parser = ChainParser::new(ChainParseOptions::new().completion_marker("gen"));
+        for (source, span) in [("Root.", "."), ("Root.gen", "gen")] {
+            let error = parser.chain().parse_str(source).expect_err(source);
+            assert!(error.to_string().contains("r#gen"), "{error}");
+            assert_eq!(error.span().source_text().as_deref(), Some(span));
+        }
+
+        let parser = ChainParser::new(ChainParseOptions::new().completion_marker("r#gen"));
+        for source in ["Root.", "Root.r#gen"] {
+            let chain = parser.chain().parse_str(source).unwrap();
+            assert_eq!(chain.completion_marker().unwrap(), "r#gen");
         }
     }
 

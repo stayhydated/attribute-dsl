@@ -41,14 +41,16 @@ assert!(matches!(argument, SingleTypeArg::Infer));
 
 The subject string appears in diagnostics. Use the consumer's domain term,
 such as `"validator"` or `"component"`, so errors identify the invalid path.
-Omitting generic arguments produces `SingleTypeArg::None`. When angle brackets
-are present, they must contain exactly one type argument. Empty brackets,
+Omitting generic arguments produces `SingleTypeArg::None`.
+
+Angle brackets must contain exactly one type argument. Empty brackets,
 multiple arguments, non-type arguments, and parenthesized arguments on the
 final segment produce a `syn::Error`.
 
 If a `macro_rules!` wrapper forwards `_` as a `$ty:ty` fragment, the helper
 still returns `SingleTypeArg::Infer`. A forwarded `Option<_>` remains an
-explicit type. Use `substitute_infer_in_type` to fill its nested placeholder.
+explicit type and keeps its original grouping. Use `substitute_infer_in_type`
+to fill its nested placeholder.
 
 ## Substitute nested placeholders
 
