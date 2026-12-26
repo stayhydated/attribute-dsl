@@ -31,7 +31,8 @@ impl SingleTypeArg {
 /// Split a path's final generic argument into a normalized single type arg.
 ///
 /// This is useful for DSLs where `Thing::<_>` means "infer the field type" and
-/// `Thing::<T>` pins an explicit target type.
+/// `Thing::<T>` pins an explicit target type. An underscore forwarded through
+/// a `macro_rules!` type fragment still counts as inferred.
 ///
 /// # Errors
 ///
@@ -61,7 +62,9 @@ pub fn split_terminal_single_type_arg(
 
             let arg = angle_args.args.pop().expect("len checked");
             match arg {
-                GenericArgument::Type(Type::Infer(_)) => SingleTypeArg::Infer,
+                GenericArgument::Type(ty) if matches!(ungroup(&ty), Type::Infer(_)) => {
+                    SingleTypeArg::Infer
+                },
                 GenericArgument::Type(ty) => SingleTypeArg::Explicit(Box::new(ty)),
                 _ => Err(Error::new(
                     arg.span(),
@@ -78,6 +81,15 @@ pub fn split_terminal_single_type_arg(
     };
 
     Ok((path, type_arg))
+}
+
+// A macro_rules! type fragment can have invisible delimiters. Look through
+// them for classification while preserving the original tree for expansion.
+fn ungroup(mut ty: &Type) -> &Type {
+    while let Type::Group(group) = ty {
+        ty = &group.elem;
+    }
+    ty
 }
 
 /// Substitute `replacement` for every `_` type placeholder inside a type.
@@ -175,6 +187,8 @@ impl visit_mut::VisitMut for InferSubstitutor<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proc_macro2::{Delimiter, Group};
+    use quote::quote;
     use syn::{Type, parse_quote};
 
     fn compact(tokens: impl quote::ToTokens) -> String {
@@ -214,6 +228,22 @@ mod tests {
         let path: Path = parse_quote!(crate::RangeValidation::<i32>);
         let (_, arg) = split_terminal_single_type_arg(path, "validator").expect("valid path");
         assert_eq!(compact(arg.explicit_type().expect("explicit type")), "i32");
+    }
+
+    #[test]
+    fn splits_macro_forwarded_types_without_losing_explicit_groups() {
+        let infer = Group::new(Delimiter::None, quote!(_));
+        let forwarded = Group::new(Delimiter::None, quote!(#infer));
+        let path: Path = parse_quote!(Root::<#forwarded>);
+        let (root, arg) = split_terminal_single_type_arg(path, "subject").unwrap();
+        assert_eq!(root, parse_quote!(Root));
+        assert!(arg.is_infer());
+
+        let explicit = Group::new(Delimiter::None, quote!(Option<_>));
+        let path: Path = parse_quote!(Root::<#explicit>);
+        let (_, arg) = split_terminal_single_type_arg(path, "subject").unwrap();
+        let expected: Type = parse_quote!(#explicit);
+        assert_eq!(arg.explicit_type(), Some(&expected));
     }
 
     #[test]

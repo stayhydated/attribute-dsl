@@ -46,6 +46,10 @@ are present, they must contain exactly one type argument. Empty brackets,
 multiple arguments, non-type arguments, and parenthesized arguments on the
 final segment produce a `syn::Error`.
 
+If a `macro_rules!` wrapper forwards `_` as a `$ty:ty` fragment, the helper
+still returns `SingleTypeArg::Infer`. A forwarded `Option<_>` remains an
+explicit type. Use `substitute_infer_in_type` to fill its nested placeholder.
+
 ## Substitute nested placeholders
 
 All three helpers use `syn`'s syntax-tree traversal to replace `_` type nodes.

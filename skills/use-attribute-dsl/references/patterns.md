@@ -45,6 +45,8 @@ Use `substitute_infer_in_type` for a standalone `syn::Type` and
 `substitute_infer_in_expr` for paths and types nested in a `syn::Expr`. Use
 `split_terminal_single_type_arg(path, "validator")?` when absent, inferred, and
 explicit final type arguments select different expansion behavior.
+A `macro_rules!` wrapper can forward `_` as a `$ty:ty` fragment without
+changing its classification. A forwarded `Option<_>` stays explicit.
 
 Quote the substituted tree directly. Preserve any parentheses the helper
 adds around bounds, as in `&(dyn Send + Sync)`.
