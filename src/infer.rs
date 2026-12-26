@@ -234,10 +234,12 @@ mod tests {
     fn splits_macro_forwarded_types_without_losing_explicit_groups() {
         let infer = Group::new(Delimiter::None, quote!(_));
         let forwarded = Group::new(Delimiter::None, quote!(#infer));
-        let path: Path = parse_quote!(Root::<#forwarded>);
-        let (root, arg) = split_terminal_single_type_arg(path, "subject").unwrap();
-        assert_eq!(root, parse_quote!(Root));
-        assert!(arg.is_infer());
+        for fragment in [infer, forwarded] {
+            let path: Path = parse_quote!(Root::<#fragment>);
+            let (root, arg) = split_terminal_single_type_arg(path, "subject").unwrap();
+            assert_eq!(root, parse_quote!(Root));
+            assert!(arg.is_infer(), "{arg:?}");
+        }
 
         let explicit = Group::new(Delimiter::None, quote!(Option<_>));
         let path: Path = parse_quote!(Root::<#explicit>);
@@ -453,6 +455,18 @@ mod tests {
             substitute_infer_in_path(&path, &replacement),
             parse_quote!(Buffer<{ size_of::<String>() }>)
         );
+    }
+
+    #[test]
+    fn groups_bounds_when_macros_forward_the_placeholder_and_replacement() {
+        let infer = Group::new(Delimiter::None, quote!(_));
+        let bounds = Group::new(Delimiter::None, quote!(dyn Send + Sync));
+        let output = substitute_infer_in_type(&parse_quote!(&#infer), &parse_quote!(#bounds));
+
+        // Like rustc, the printed form drops the invisible delimiters.
+        let reparsed: Type = syn::parse_str(&quote!(#output).to_string())
+            .expect("bounds must remain inside the reference");
+        assert_eq!(reparsed, parse_quote!(&(dyn Send + Sync)));
     }
 
     #[test]

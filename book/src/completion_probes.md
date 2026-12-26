@@ -62,6 +62,8 @@ assert_eq!(
 ```
 
 Use the exact identifier spelling without surrounding spaces or comments.
+For a Rust 2024 keyword, use a raw identifier such as `r#gen` in both the
+configuration and explicit probes (`Root.r#gen`).
 An invalid marker produces a `syn::Error` at the trailing dot during recovery.
 
 ## Apply options to every entry

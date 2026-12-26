@@ -13,7 +13,7 @@ findings without editing the consumer.
 1. Read the consumer's attribute parsing, expansion, tests, and dependency
    versions. `attribute-dsl` 0.4 exposes `syn` 3 nodes. Read the pinned
    release manifest for its minimum Rust version; this checkout uses Rust
-   1.100.
+   1.101.
 2. Identify the complete accepted argument shape.
 3. Determine whether `_` represents a subject type and whether trailing-dot input
    must produce rust-analyzer completion.
