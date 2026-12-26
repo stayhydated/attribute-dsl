@@ -103,6 +103,9 @@ where Rust would otherwise treat `+` as ambiguous or attach it to an outer
 expression. For example, substituting `dyn Send + Sync` into `&'static _`
 produces `&'static (dyn Send + Sync)`. The same rule applies to raw pointers,
 cast targets, and the return types of function pointers and `Fn` traits.
+These parentheses are also needed when a `macro_rules!` wrapper forwards
+the placeholder or replacement. Rust can discard the invisible delimiters
+around a forwarded type when the proc macro emits it.
 
 Keep the replacement as a `syn::Type` and quote the returned tree directly.
 Converting through source strings discards syntax and span information needed

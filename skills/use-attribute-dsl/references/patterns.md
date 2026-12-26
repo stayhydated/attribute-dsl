@@ -49,7 +49,8 @@ A `macro_rules!` wrapper can forward `_` as a `$ty:ty` fragment without
 changing its classification. A forwarded `Option<_>` stays explicit.
 
 Quote the substituted tree directly. Preserve any parentheses the helper
-adds around bounds, as in `&(dyn Send + Sync)`.
+adds around bounds, as in `&(dyn Send + Sync)`, including when a macro
+forwards the placeholder or replacement.
 
 Root substitution leaves call arguments and method turbofish as parsed. If `_`
 inside a call argument also denotes the subject type, apply

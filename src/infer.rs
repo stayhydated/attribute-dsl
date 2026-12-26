@@ -131,10 +131,10 @@ impl InferSubstitutor<'_> {
     // Group the placeholder before traversal so the normal visitor still
     // handles nested types and never descends into a replacement.
     fn group_bounds_if_needed(&self, ty: &mut Type) {
-        if !matches!(ty, Type::Infer(_)) {
+        if !matches!(ungroup(ty), Type::Infer(_)) {
             return;
         }
-        let bounds = match self.replacement {
+        let bounds = match ungroup(self.replacement) {
             Type::TraitObject(object) => &object.bounds,
             Type::ImplTrait(opaque) => &opaque.bounds,
             _ => return,
@@ -469,6 +469,20 @@ mod tests {
         );
         let reparsed: Path = syn::parse2(quote::quote!(#output)).expect("valid generic arguments");
         assert_eq!(reparsed, expected);
+    }
+
+    #[test]
+    fn groups_bounds_when_macros_forward_the_placeholder_or_replacement() {
+        let infer = Group::new(Delimiter::None, quote!(_));
+        let bounds = Group::new(Delimiter::None, quote!(dyn Send + Sync));
+        for (input, replacement) in [
+            (parse_quote!(&#infer), parse_quote!(dyn Send + Sync)),
+            (parse_quote!(&_), parse_quote!(#bounds)),
+        ] {
+            let output = substitute_infer_in_type(&input, &replacement);
+            // Invisible groups do not disambiguate `+` in emitted Rust.
+            assert_eq!(compact(output), "&(dynSend+Sync)");
+        }
     }
 
     #[test]
