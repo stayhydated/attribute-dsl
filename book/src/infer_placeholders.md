@@ -46,6 +46,10 @@ are present, they must contain exactly one type argument. Empty brackets,
 multiple arguments, non-type arguments, and parenthesized arguments on the
 final segment produce a `syn::Error`.
 
+If a `macro_rules!` wrapper forwards `_` as a `$ty:ty` fragment, the helper
+still returns `SingleTypeArg::Infer`. A forwarded `Option<_>` remains an
+explicit type. Use `substitute_infer_in_type` to fill its nested placeholder.
+
 ## Substitute nested placeholders
 
 All three helpers use `syn`'s syntax-tree traversal to replace `_` type nodes.
@@ -99,6 +103,9 @@ where Rust would otherwise treat `+` as ambiguous or attach it to an outer
 expression. For example, substituting `dyn Send + Sync` into `&'static _`
 produces `&'static (dyn Send + Sync)`. The same rule applies to raw pointers,
 cast targets, and the return types of function pointers and `Fn` traits.
+These parentheses are also needed when a `macro_rules!` wrapper forwards
+the placeholder or replacement. Rust can discard the invisible delimiters
+around a forwarded type when the proc macro emits it.
 
 Keep the replacement as a `syn::Type` and quote the returned tree directly.
 Converting through source strings discards syntax and span information needed
