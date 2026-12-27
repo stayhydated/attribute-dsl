@@ -40,7 +40,7 @@ syn = { features = [
   "parsing",
   "printing",
   "visit-mut",
-], version = "3.0.10" }
+], version = "3.0.11" }
 
 [dev-dependencies]
 proc-macro2 = { features = [ "span-locations" ], version = "1.0.112" }
