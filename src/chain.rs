@@ -1,6 +1,7 @@
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens as _, quote};
 use syn::parse::{Parse, ParseStream, discouraged::Speculative as _};
+use syn::punctuated::Pair;
 use syn::spanned::Spanned as _;
 use syn::{AngleBracketedGenericArguments, Error, Expr, Ident, Path, Result, Token, parenthesized};
 
@@ -111,6 +112,8 @@ impl ChainParser {
     }
 
     /// Reject trailing dots and explicit completion markers.
+    ///
+    /// The error points at the trailing dot or the marker identifier.
     pub fn strict() -> Self {
         Self::new(ChainParseOptions::new().allow_completion_probe(CompletionProbeParsing::Disabled))
     }
@@ -234,11 +237,18 @@ impl quote::ToTokens for AttributeChain {
 }
 
 /// One dot-call in an [`AttributeChain`].
+///
+/// Quoting the call preserves the source spans of the dot, parentheses, and
+/// argument separators, including an optional trailing comma.
 #[derive(Clone, Debug)]
 pub struct ChainCall {
+    dot_token: Token![.],
     method: Ident,
     turbofish: Option<AngleBracketedGenericArguments>,
+    paren_token: syn::token::Paren,
     args: Vec<Expr>,
+    // Keep args() contiguous while retaining each argument's punctuation.
+    commas: Vec<Option<Token![,]>>,
 }
 
 impl ChainCall {
@@ -257,10 +267,15 @@ impl ChainCall {
 
 impl quote::ToTokens for ChainCall {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        let method = &self.method;
-        let turbofish = &self.turbofish;
-        let args = &self.args;
-        quote! { .#method #turbofish (#(#args),*) }.to_tokens(tokens);
+        self.dot_token.to_tokens(tokens);
+        self.method.to_tokens(tokens);
+        self.turbofish.to_tokens(tokens);
+        self.paren_token.surround(tokens, |tokens| {
+            for (arg, comma) in self.args.iter().zip(&self.commas) {
+                arg.to_tokens(tokens);
+                comma.to_tokens(tokens);
+            }
+        });
     }
 }
 
@@ -409,7 +424,7 @@ fn parse_chain_with_options(
     input.advance_to(&advanced_fork);
 
     let span = expr.span();
-    let Some((root, calls, completion)) = analyze_chain_expr(&expr, true, options)? else {
+    let Some((root, calls, completion)) = analyze_chain_expr(expr, true, options)? else {
         return Err(Error::new(
             span,
             "expected attribute path or dot-call chain",
@@ -428,10 +443,6 @@ fn parse_trailing_dot_probe_expr(
     mut probe_expr: TokenStream,
     options: &ChainParseOptions,
 ) -> Result<Option<Expr>> {
-    if !options.allow_completion_probe.is_enabled() {
-        return Ok(None);
-    }
-
     // Angle brackets are not token groups. Let syn consume qualified roots
     // and turbofishes whole so only list separators stop recovery.
     if probe_expr.is_empty() && (input.peek(Token![<]) || input.peek(Token![#])) {
@@ -467,9 +478,13 @@ fn parse_trailing_dot_probe_expr(
         return Ok(None);
     };
 
-    options
-        .completion_marker_ident(dot)?
-        .to_tokens(&mut probe_expr);
+    // Recognize probes even in strict mode so the diagnostic points at the
+    // dot. Let syn's original error stand if the call itself is malformed.
+    let marker = match options.completion_marker_ident(dot) {
+        Err(_) if !options.allow_completion_probe.is_enabled() => return Ok(None),
+        result => result?,
+    };
+    marker.to_tokens(&mut probe_expr);
     Ok(syn::parse2::<Expr>(probe_expr).ok())
 }
 
@@ -484,27 +499,27 @@ fn reject_chain_attributes(attrs: &[syn::Attribute]) -> Result<()> {
 }
 
 fn analyze_chain_expr(
-    expr: &Expr,
+    expr: Expr,
     is_terminal: bool,
     options: &ChainParseOptions,
 ) -> Result<Option<(Path, Vec<ChainCall>, ChainCompletion)>> {
     match expr {
         Expr::Group(group) => {
             reject_chain_attributes(&group.attrs)?;
-            analyze_chain_expr(&group.expr, is_terminal, options)
+            analyze_chain_expr(*group.expr, is_terminal, options)
         },
         Expr::Paren(paren) => {
             reject_chain_attributes(&paren.attrs)?;
-            analyze_chain_expr(&paren.expr, is_terminal, options)
+            analyze_chain_expr(*paren.expr, is_terminal, options)
         },
         Expr::Field(field) => {
             reject_chain_attributes(&field.attrs)?;
-            let Some((root, calls, _completion)) = analyze_chain_expr(&field.base, false, options)?
+            let Some((root, calls, _completion)) = analyze_chain_expr(*field.base, false, options)?
             else {
                 return Ok(None);
             };
 
-            let syn::Member::Named(marker) = &field.member else {
+            let syn::Member::Named(marker) = field.member else {
                 return Ok(None);
             };
 
@@ -512,7 +527,10 @@ fn analyze_chain_expr(
                 return Ok(None);
             }
             if !options.allow_completion_probe.is_enabled() {
-                return Ok(None);
+                return Err(Error::new(
+                    marker.span(),
+                    "expected a complete chain (completion probes are disabled)",
+                ));
             }
             // syn accepts `gen` for older editions, but emitting it unescaped
             // would break the generated field access in Rust 2024.
@@ -523,26 +541,24 @@ fn analyze_chain_expr(
                 ));
             }
 
-            Ok(Some((
-                root,
-                calls,
-                ChainCompletion::DotProbe {
-                    marker: marker.clone(),
-                },
-            )))
+            Ok(Some((root, calls, ChainCompletion::DotProbe { marker })))
         },
         Expr::MethodCall(method_call) => {
             reject_chain_attributes(&method_call.attrs)?;
             let Some((root, mut calls, _completion)) =
-                analyze_chain_expr(&method_call.receiver, false, options)?
+                analyze_chain_expr(*method_call.receiver, false, options)?
             else {
                 return Ok(None);
             };
 
+            let (args, commas) = method_call.args.into_pairs().map(Pair::into_tuple).unzip();
             calls.push(ChainCall {
-                method: method_call.method.clone(),
-                turbofish: method_call.turbofish.clone(),
-                args: method_call.args.iter().cloned().collect(),
+                dot_token: method_call.dot_token,
+                method: method_call.method,
+                turbofish: method_call.turbofish,
+                paren_token: method_call.paren_token,
+                args,
+                commas,
             });
             Ok(Some((root, calls, ChainCompletion::None)))
         },
@@ -554,7 +570,7 @@ fn analyze_chain_expr(
                     "expected an attribute path, not a qualified self type",
                 ));
             }
-            Ok(Some((path.path.clone(), Vec::new(), ChainCompletion::None)))
+            Ok(Some((path.path, Vec::new(), ChainCompletion::None)))
         },
         _ => Ok(None),
     }
@@ -640,6 +656,31 @@ mod tests {
 
         let chain = entry.into_chain();
         assert_eq!(compact(&chain), "Validator.map::<String>(value)");
+    }
+
+    #[test]
+    fn quoted_calls_keep_their_source_spans_and_argument_punctuation() {
+        for suffix in ["", ".", ".raCompletionMarker"] {
+            let source = format!("#[check(Root.first().map::<A, B>(x, y,){suffix})]");
+            let attrs = syn::Attribute::parse_outer.parse_str(&source).unwrap();
+            let chain = attrs[0].parse_args::<AttributeChain>().unwrap();
+            let call = &chain.calls()[1];
+
+            let error = Error::new_spanned(call, "unsupported call");
+            assert_eq!(
+                error.span().source_text().as_deref(),
+                Some(".map::<A, B>(x, y,)"),
+                "{source}"
+            );
+            let emitted: syn::ExprMethodCall = syn::parse2(quote!(receiver #call)).unwrap();
+            assert!(emitted.args.trailing_punct(), "{source}");
+            for pair in emitted.args.pairs() {
+                assert_eq!(
+                    pair.punct().unwrap().span.source_text().as_deref(),
+                    Some(",")
+                );
+            }
+        }
     }
 
     #[test]
@@ -739,12 +780,17 @@ mod tests {
         let expected = parse_str::<Expr>(call).expect_err("missing argument");
         for suffix in ["", "."] {
             let source = format!("First, next = {call}{suffix}, Last");
-            let error = parse_str::<ChainList>(&source).expect_err("invalid second entry");
-            assert_eq!(
-                error.span().start().column,
-                "First, next = Root.map(1, ".len()
-            );
-            assert_eq!(error.to_string(), expected.to_string());
+            for parser in [ChainParser::default(), ChainParser::strict()] {
+                let error = parser
+                    .list()
+                    .parse_str(&source)
+                    .expect_err("invalid second entry");
+                assert_eq!(
+                    error.span().start().column,
+                    "First, next = Root.map(1, ".len()
+                );
+                assert_eq!(error.to_string(), expected.to_string());
+            }
         }
     }
 
@@ -774,7 +820,7 @@ mod tests {
             expr: Box::new(parse_quote!(RangeValidation::<_>)),
         });
         let (root, calls, completion) =
-            analyze_chain_expr(&expr, true, &ChainParseOptions::default())
+            analyze_chain_expr(expr, true, &ChainParseOptions::default())
                 .expect("group analysis should parse")
                 .expect("grouped path should be a chain");
         assert_eq!(compact(root), "RangeValidation::<_>");
@@ -978,6 +1024,29 @@ mod tests {
             group.entries()[1].chain().calls()[0].method(),
             DEFAULT_COMPLETION_MARKER
         );
+    }
+
+    #[test]
+    fn disabled_probe_errors_highlight_the_dot_or_marker_in_later_entries() {
+        for marker in [DEFAULT_COMPLETION_MARKER, "probe"] {
+            let parser = ChainParser::new(
+                ChainParseOptions::new()
+                    .completion_marker(marker)
+                    .allow_completion_probe(CompletionProbeParsing::Disabled),
+            );
+            for (suffix, expected) in [("", "."), (marker, marker)] {
+                let source =
+                    format!("#[check(each(First, next = Other.map::<A, B>().{suffix}, Last))]");
+                let attrs = syn::Attribute::parse_outer.parse_str(&source).unwrap();
+                let error = attrs[0].parse_args_with(parser.group()).unwrap_err();
+                assert!(error.to_string().contains("completion probes are disabled"));
+                assert_eq!(
+                    error.span().source_text().as_deref(),
+                    Some(expected),
+                    "{source}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -14,10 +14,11 @@ retains paths, identifiers, and call arguments as `syn` nodes.
 
 An `AttributeChain` starts with a Rust path. Each following call requires a dot,
 a method name, and parentheses. Calls can include turbofish arguments and
-comma-separated `syn::Expr` arguments.
+comma-separated `syn::Expr` arguments with an optional trailing comma.
 
 ```text
-AttributeChain  := Path ("." Ident Turbofish? "(" Expr,* ")")* CompletionProbe?
+AttributeChain  := Path Call* CompletionProbe?
+Call            := "." Ident Turbofish? "(" (Expr ("," Expr)* ","?)? ")"
 CompletionProbe := "." CompletionMarker?
 ChainEntry      := (Ident "=")? AttributeChain
 ChainList       := (ChainEntry ("," ChainEntry)* ","?)?
@@ -49,23 +50,17 @@ use attribute_dsl::{AttributeChain, ChainList, NamedChainGroup};
 
 let chain: AttributeChain = syn::parse_str("Root::<i32>.first(1)")?;
 let first_call = &chain.calls()[0];
-assert_eq!(first_call.method().to_string(), "first");
+assert_eq!(first_call.method(), "first");
 assert_eq!(first_call.args().len(), 1);
 
 let list: ChainList =
     syn::parse_str("value = Root::<_>.first(1), Root::<String>")?;
 assert_eq!(list.entries().len(), 2);
-assert_eq!(
-    list.entries()[0]
-        .label()
-        .expect("a labeled entry")
-        .to_string(),
-    "value"
-);
+assert_eq!(list.entries()[0].label().expect("a labeled entry"), "value");
 
 let group: NamedChainGroup =
     syn::parse_str("fields(value = Root::<_>, Root::<String>)")?;
-assert_eq!(group.name().to_string(), "fields");
+assert_eq!(group.name(), "fields");
 assert_eq!(group.entries().len(), 2);
 
 # Ok::<(), syn::Error>(())
@@ -91,5 +86,6 @@ the consumer macro.
 Propagate parse errors with `?` so malformed arguments such as the missing
 expression in `Root.map(1, , 2)` point to the offending comma.
 
-Perform domain checks after parsing and attach each `syn::Error` to the
-narrowest relevant path, method, or argument node.
+Perform domain checks after parsing. Use `syn::Error::new_spanned(call, message)`
+to highlight a whole `ChainCall`, from the dot through the closing parenthesis.
+Pass `call.method()` or an individual argument for a narrower diagnostic.
