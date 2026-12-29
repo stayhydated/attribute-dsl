@@ -238,8 +238,9 @@ impl quote::ToTokens for AttributeChain {
 
 /// One dot-call in an [`AttributeChain`].
 ///
-/// Quoting the call preserves the source spans of the dot, parentheses, and
-/// argument separators, including an optional trailing comma.
+/// Quoting the call preserves the span of the dot and each argument comma,
+/// including an optional trailing comma. [`syn::token::Paren::surround`]
+/// preserves one group span for the entire parenthesized argument list.
 #[derive(Clone, Debug)]
 pub struct ChainCall {
     dot_token: Token![.],
@@ -673,13 +674,24 @@ mod tests {
                 "{source}"
             );
             let emitted: syn::ExprMethodCall = syn::parse2(quote!(receiver #call)).unwrap();
+            assert_eq!(
+                emitted.paren_token.span.join().source_text().as_deref(),
+                Some("(x, y,)"),
+                "{source}"
+            );
             assert!(emitted.args.trailing_punct(), "{source}");
-            for pair in emitted.args.pairs() {
-                assert_eq!(
-                    pair.punct().unwrap().span.source_text().as_deref(),
-                    Some(",")
-                );
-            }
+            let commas: Vec<_> = emitted
+                .args
+                .pairs()
+                .map(|pair| pair.punct().unwrap().span.byte_range())
+                .collect();
+            let separator = source.find(", y").unwrap();
+            let trailing = source.find(",)").unwrap();
+            assert_eq!(
+                commas,
+                [separator..separator + 1, trailing..trailing + 1],
+                "{source}"
+            );
         }
     }
 

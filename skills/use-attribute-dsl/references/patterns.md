@@ -59,8 +59,9 @@ type arguments according to the consumer's grammar.
 
 ## Quote calls and completion
 
-Quote the calls directly to keep their punctuation and source spans, including
-trailing argument commas. For diagnostics, pass the `ChainCall` to
+Quote the calls directly to keep the span of each dot and argument comma,
+including a trailing comma. The parenthesized argument list keeps one group
+span. For diagnostics, pass the `ChainCall` to
 `syn::Error::new_spanned` to highlight the whole call or pass `call.method()`
 to highlight only its name.
 
