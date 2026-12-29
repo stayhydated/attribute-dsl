@@ -148,7 +148,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "attribute-dsl"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro2",
  "proptest",
@@ -3761,7 +3761,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "stayhydated-dioxus"
 version = "0.4.0"
-source = "git+https://github.com/stayhydated/shared?rev=57b5f675f5bea930e0583c14f6cb0c222d57c887#57b5f675f5bea930e0583c14f6cb0c222d57c887"
+source = "git+https://github.com/stayhydated/shared?rev=46cebf655dca7e61e386fecf266c5abe4a356efb#46cebf655dca7e61e386fecf266c5abe4a356efb"
 dependencies = [
  "bon",
  "dioxus",
@@ -3775,7 +3775,7 @@ dependencies = [
 [[package]]
 name = "stayhydated-dioxus-core"
 version = "0.4.0"
-source = "git+https://github.com/stayhydated/shared?rev=57b5f675f5bea930e0583c14f6cb0c222d57c887#57b5f675f5bea930e0583c14f6cb0c222d57c887"
+source = "git+https://github.com/stayhydated/shared?rev=46cebf655dca7e61e386fecf266c5abe4a356efb#46cebf655dca7e61e386fecf266c5abe4a356efb"
 dependencies = [
  "bytemuck",
  "derive_more",
@@ -3792,7 +3792,7 @@ dependencies = [
 [[package]]
 name = "stayhydated-site"
 version = "0.4.0"
-source = "git+https://github.com/stayhydated/shared?rev=57b5f675f5bea930e0583c14f6cb0c222d57c887#57b5f675f5bea930e0583c14f6cb0c222d57c887"
+source = "git+https://github.com/stayhydated/shared?rev=46cebf655dca7e61e386fecf266c5abe4a356efb#46cebf655dca7e61e386fecf266c5abe4a356efb"
 dependencies = [
  "dioxus",
  "stayhydated-site-data",
@@ -3801,7 +3801,7 @@ dependencies = [
 [[package]]
 name = "stayhydated-site-data"
 version = "0.4.0"
-source = "git+https://github.com/stayhydated/shared?rev=57b5f675f5bea930e0583c14f6cb0c222d57c887#57b5f675f5bea930e0583c14f6cb0c222d57c887"
+source = "git+https://github.com/stayhydated/shared?rev=46cebf655dca7e61e386fecf266c5abe4a356efb#46cebf655dca7e61e386fecf266c5abe4a356efb"
 dependencies = [
  "derive_more",
  "dioxus",
@@ -3811,7 +3811,7 @@ dependencies = [
 [[package]]
 name = "stayhydated-xtask"
 version = "0.4.0"
-source = "git+https://github.com/stayhydated/shared?rev=57b5f675f5bea930e0583c14f6cb0c222d57c887#57b5f675f5bea930e0583c14f6cb0c222d57c887"
+source = "git+https://github.com/stayhydated/shared?rev=46cebf655dca7e61e386fecf266c5abe4a356efb#46cebf655dca7e61e386fecf266c5abe4a356efb"
 dependencies = [
  "anyhow",
  "bon",
@@ -4566,7 +4566,7 @@ dependencies = [
 
 [[package]]
 name = "web"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "dioxus",
  "stayhydated-dioxus",
@@ -5102,7 +5102,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "clap",
