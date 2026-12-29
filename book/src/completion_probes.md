@@ -96,8 +96,9 @@ The ordinary `syn::parse::Parse` implementations still use the default options.
 ## Reject probe syntax
 
 When a macro cannot emit a typed receiver, use `ChainParser::strict()`.
-Parsing fails at the offending entry, so the macro can propagate the error
-without scanning the parsed list for probes.
+Propagate the parse error with `?` to highlight the trailing dot or explicit
+marker, even in a later list entry. A method call such as
+`Root.raCompletionMarker()` remains a regular call.
 
 ```rust
 # extern crate attribute_dsl;

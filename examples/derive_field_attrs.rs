@@ -6,7 +6,7 @@ use syn::{Data, DeriveInput, Field, Fields, parse_quote};
 fn main() -> syn::Result<()> {
     let input: DeriveInput = parse_quote! {
         struct Input {
-            #[attribute_dsl(RootType::<_>.first(1).map::<A, B>(x, y).)]
+            #[attribute_dsl(RootType::<_>.first(1).map::<A, B>(x, y,).)]
             value: i32,
         }
     };
@@ -16,7 +16,7 @@ fn main() -> syn::Result<()> {
         impl Input {
             fn __attribute_dsl_probe() {
                 let _ = RootType::<i32>::builder_for(stringify!(value))
-                    .first(1).map::<A, B>(x, y).raCompletionMarker;
+                    .first(1).map::<A, B>(x, y,).raCompletionMarker;
             }
         }
     };

@@ -16,8 +16,10 @@ Requires Rust 1.101 or newer. Its public syntax nodes use `syn` 3.
 ## Overview
 
 - Parse one chain, a labeled entry, a list, or a named group.
-- Retain `syn::Path`, `syn::Ident`, and `syn::Expr` nodes for syntax- and
-  span-preserving expansion.
+- Inspect the root, method names, and arguments as `syn::Path`, `syn::Ident`,
+  and `syn::Expr` nodes.
+- Pass a `ChainCall` to `syn::Error::new_spanned` to highlight the complete
+  call, from the dot through the parenthesized argument list.
 - Recover a trailing dot as a typed rust-analyzer completion probe.
 - Use `ChainParser::strict()` to reject probes in any entry, or
   `ChainParser::new(options)` to share a custom marker across entries.

@@ -59,8 +59,11 @@ type arguments according to the consumer's grammar.
 
 ## Quote calls and completion
 
-Quote the calls directly. Each `ChainCall` includes the leading dot, method,
-optional turbofish, and arguments.
+Quote the calls directly to keep the span of each dot and argument comma,
+including a trailing comma. The parenthesized argument list keeps one group
+span. For diagnostics, pass the `ChainCall` to
+`syn::Error::new_spanned` to highlight the whole call or pass `call.method()`
+to highlight only its name.
 
 ```rust
 let calls = chain.calls();
@@ -93,8 +96,8 @@ let parser = attribute_dsl::ChainParser::new(options);
 let group = attr.parse_args_with(parser.group())?;
 ```
 
-Disable both trailing-dot recovery and explicit marker syntax when the consumer
-does not emit typed completion probes:
+When the consumer cannot emit typed completion probes, use strict parsing.
+Propagate its error with `?` to highlight the trailing dot or explicit marker.
 
 ```rust
 let parser = attribute_dsl::ChainParser::strict();

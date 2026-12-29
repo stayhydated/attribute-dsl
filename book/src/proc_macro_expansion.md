@@ -11,8 +11,9 @@ For each attribute:
 1. Parse the arguments with `attr.parse_args::<AttributeChain>()?`.
 2. Substitute the field type into `chain.root_path()`.
 3. Quote the application-owned constructor using the substituted root.
-4. Quote `chain.calls()` in order. Each `ChainCall` emits its leading dot,
-   method, optional turbofish, and arguments.
+4. Quote `chain.calls()` in order. Each `ChainCall` preserves its leading dot,
+   method, optional turbofish, and argument commas. The parenthesized argument
+   list keeps its source span as a group.
 5. Append `chain.completion_marker()` when it exists.
 
 ```rust
